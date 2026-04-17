@@ -1,0 +1,28 @@
+/*
+ * Copyright (c) 2024, Hewlett Packard Enterprise Development LP.
+ *
+ * Per-backend slurmstepd and slurmd function declarations.
+ *
+ * Each backend (enroot, apptainer, podman) provides its own implementation
+ * of the slurmstepd init/post_opt/exit lifecycle, plus a container cleanup
+ * function for the slurmd job epilog.
+ */
+
+#ifndef BACKEND_H_
+#define BACKEND_H_
+
+#include <sys/types.h>
+#include <stdint.h>
+
+#include <slurm/spank.h>
+
+/* Enroot backend (slurmstepd_enroot.c, pyxis_slurmd.c) */
+int pyxis_slurmstepd_enroot_init(spank_t sp, int ac, char **av);
+int pyxis_slurmstepd_enroot_post_opt(spank_t sp, int ac, char **av);
+int pyxis_slurmstepd_enroot_exit(spank_t sp, int ac, char **av);
+int slurm_spank_enroot_user_init(spank_t sp, int ac, char **av);
+int slurm_spank_enroot_task_init(spank_t sp, int ac, char **av);
+int slurm_spank_enroot_task_exit(spank_t sp, int ac, char **av);
+int enroot_container_cleanup(uid_t uid, gid_t gid, uint32_t jobid);
+
+#endif /* BACKEND_H_ */

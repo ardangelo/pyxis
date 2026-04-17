@@ -13,6 +13,12 @@ enum container_scope {
 	SCOPE_GLOBAL,
 };
 
+enum pyxis_backend {
+	BACKEND_ENROOT,
+	BACKEND_APPTAINER,
+	BACKEND_PODMAN,
+};
+
 struct plugin_config {
 	char runtime_path[PATH_MAX];
 	bool execute_entrypoint;
@@ -21,6 +27,7 @@ struct plugin_config {
 	bool use_enroot_load;
 	char importer_path[PATH_MAX];
 	bool use_squashfuse;
+	enum pyxis_backend backend;
 };
 
 int pyxis_config_parse(struct plugin_config *config, int ac, char **av);

@@ -9,14 +9,29 @@ A pyxis is an [ancient small box or container](https://en.wikipedia.org/wiki/Pyx
 
 * Seamlessly execute the user's task in an unprivileged container.
 * Simple command-line interface.
-* Fast Docker image download with support for layers caching and layers sharing across users.
+* Multiple container backends: [enroot](https://github.com/nvidia/enroot) (default), [Apptainer](https://apptainer.org/), and rootless [Podman](https://podman.io/).
+* Backend selected at runtime via plugstack configuration — no recompilation needed to switch.
 * Supports multi-node MPI jobs through [PMI2](https://slurm.schedmd.com/mpi_guide.html) or [PMIx](https://pmix.org/) (requires Slurm support).
 * Allows users to install packages inside the container.
 * Works with shared filesystems.
 * Does not require cluster-wide management of subordinate user/group ids.
 
+## Container Backends
+
+Pyxis supports three container backends, selected via the `backend=` option in the plugstack configuration:
+
+| Backend | Image format | Notes |
+|---------|-------------|-------|
+| **enroot** (default) | Docker URIs (`[USER@][REGISTRY#]IMAGE[:TAG]`) or squashfs files | Fast image caching with layer sharing across users |
+| **apptainer** | SIF files or Docker URIs (`docker://IMAGE[:TAG]`) | Widely available on HPC systems via EPEL/distro packages |
+| **podman** | Docker URIs (`docker://IMAGE[:TAG]`) | Rootless containers using standard OCI tooling |
+
 ## Installation
-Pyxis requires the [enroot](https://github.com/nvidia/enroot) container utility (version `3.1.0`) to be installed.
+
+At least one container runtime must be installed:
+* **enroot** (default backend): [enroot](https://github.com/nvidia/enroot) version `3.1.0` or later
+* **apptainer**: [Apptainer](https://apptainer.org/) version `1.0` or later
+* **podman**: [Podman](https://podman.io/) configured for rootless operation
 
 Since [Slurm 21.08](https://github.com/SchedMD/slurm/blob/slurm-21-08-8-2/RELEASE_NOTES#L119-L121), pyxis must be compiled against the release of Slurm that is going to be deployed on the cluster. Compiling against `spank.h` from a different Slurm release will cause Slurm to prevent pyxis from loading with error `Incompatible plugin version`.
 
@@ -44,6 +59,25 @@ $ sudo ln -s /usr/share/pyxis/pyxis.conf /etc/slurm/plugstack.conf.d/pyxis.conf
 $ sudo systemctl restart slurmd
 ```
 
+### Selecting a Backend
+
+The default pyxis.conf uses the enroot backend. To use a different backend, edit the plugstack configuration line to include `backend=`:
+
+```
+# enroot (default — same as omitting backend=)
+required /usr/local/lib/slurm/spank_pyxis.so
+
+# Apptainer
+required /usr/local/lib/slurm/spank_pyxis.so backend=apptainer
+
+# Rootless Podman
+required /usr/local/lib/slurm/spank_pyxis.so backend=podman
+```
+
+The `backend=` option can be combined with other plugstack options such as `runtime_path=`, `container_scope=`, and `execute_entrypoint=`.
+
+> **Note:** The backend is configured per-node in plugstack.conf and applies to all jobs on that node. Switching backends only requires editing the configuration and restarting `slurmd` — no recompilation is needed.
+
 ## Usage
 Pyxis being a SPANK plugin, the new command-line arguments it introduces are directly added to `srun`.
 
@@ -52,8 +86,8 @@ $ srun --help
 ...
       --container-image=[USER@][REGISTRY#]IMAGE[:TAG]|PATH
                               [pyxis] the image to use for the container
-                              filesystem. Can be either a docker image given as
-                              an enroot URI, or a path to a squashfs file on the
+                              filesystem. Can be either a docker image URI
+                              or a path to a container image file on the
                               remote host filesystem.
 
       --container-mounts=SRC:DST[:FLAGS][,SRC:DST...]
@@ -68,11 +102,11 @@ $ srun --help
                               containers are not. If a container with this name
                               already exists, the existing container is used and
                               the import is skipped.
-      --container-save=PATH   [pyxis] Save the container state to a squashfs
-                              file on the remote host filesystem.
+      --container-save=PATH   [pyxis] Save the container state to a file on the
+                              remote host filesystem.
       --container-mount-home  [pyxis] bind mount the user's home directory.
-                              System-level enroot settings might cause this
-                              directory to be already-mounted.
+                              Behavior may vary depending on the configured
+                              backend.
 
       --no-container-mount-home
                               [pyxis] do not bind mount the user's home

@@ -39,6 +39,7 @@ int pyxis_config_parse(struct plugin_config *config, int ac, char **av)
 	config->use_enroot_load = false;
 	config->importer_path[0] = '\0';
 	config->use_squashfuse = false;
+	config->backend = BACKEND_ENROOT;
 
 	for (int i = 0; i < ac; ++i) {
 		if (strncmp("runtime_path=", av[i], 13) == 0) {
@@ -97,6 +98,18 @@ int pyxis_config_parse(struct plugin_config *config, int ac, char **av)
 				return (-1);
 			}
 			config->use_squashfuse = ret;
+		} else if (strncmp("backend=", av[i], 8) == 0) {
+			optarg = av[i] + 8;
+			if (strcmp(optarg, "enroot") == 0)
+				config->backend = BACKEND_ENROOT;
+			else if (strcmp(optarg, "apptainer") == 0)
+				config->backend = BACKEND_APPTAINER;
+			else if (strcmp(optarg, "podman") == 0)
+				config->backend = BACKEND_PODMAN;
+			else {
+				slurm_error("pyxis: backend: invalid value: %s (expected enroot, apptainer, or podman)", optarg);
+				return (-1);
+			}
 		} else {
 			slurm_error("pyxis: unknown configuration option: %s", av[i]);
 			return (-1);

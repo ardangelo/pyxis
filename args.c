@@ -48,8 +48,8 @@ struct spank_option spank_opts[] =
 	{
 		"container-image",
 		"[USER@][REGISTRY#]IMAGE[:TAG]|PATH",
-		"[pyxis] the image to use for the container filesystem. Can be either a docker image given as an enroot URI, "
-			"or a path to a squashfs file on the remote host filesystem.",
+		"[pyxis] the image to use for the container filesystem. Can be either a docker image URI "
+			"or a path to a container image file on the remote host filesystem.",
 		1, 0, spank_option_image
 	},
 	{
@@ -76,14 +76,14 @@ struct spank_option spank_opts[] =
 	{
 		"container-save",
 		"PATH",
-		"[pyxis] Save the container state to a squashfs file on the remote host filesystem.",
+		"[pyxis] Save the container state to a file on the remote host filesystem.",
 		1, 0, spank_option_container_save
 	},
 	{
 		"container-mount-home",
 		NULL,
 		"[pyxis] bind mount the user's home directory. "
-		"System-level enroot settings might cause this directory to be already-mounted.",
+		"Behavior may vary depending on the configured backend.",
 		0, 1, spank_option_container_mount_home
 	},
 	{

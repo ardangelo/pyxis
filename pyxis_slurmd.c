@@ -16,6 +16,7 @@
 #include "args.h"
 #include "common.h"
 #include "config.h"
+#include "backend.h"
 #include "enroot.h"
 
 int pyxis_slurmd_init(spank_t sp, int ac, char **av)
@@ -50,7 +51,7 @@ fail:
 	return (rv);
 }
 
-static int pyxis_container_remove(uid_t uid, gid_t gid, const char *name)
+static int enroot_container_remove(uid_t uid, gid_t gid, const char *name)
 {
 	int ret;
 	int log_fd = -1;
@@ -81,7 +82,7 @@ fail:
 	return (rv);
 }
 
-static bool pyxis_container_match_job(const char *name, uint32_t jobid)
+static bool enroot_container_match_job(const char *name, uint32_t jobid)
 {
 	uint32_t id;
 	int n = 0;
@@ -92,7 +93,7 @@ static bool pyxis_container_match_job(const char *name, uint32_t jobid)
 	return (strlen(name) == n && id == jobid);
 }
 
-static int pyxis_container_cleanup(uid_t uid, gid_t gid, uint32_t jobid)
+int enroot_container_cleanup(uid_t uid, gid_t gid, uint32_t jobid)
 {
 	FILE *fp = NULL;
 	char *name = NULL;
@@ -107,8 +108,8 @@ static int pyxis_container_cleanup(uid_t uid, gid_t gid, uint32_t jobid)
 	}
 
 	while ((name = get_line_from_file(fp)) != NULL) {
-		if (pyxis_container_match_job(name, jobid)) {
-			if (pyxis_container_remove(uid, gid, name) < 0)
+		if (enroot_container_match_job(name, jobid)) {
+			if (enroot_container_remove(uid, gid, name) < 0)
 				rv = -1;
 		}
 
@@ -132,7 +133,7 @@ static int pyxis_container_cleanup(uid_t uid, gid_t gid, uint32_t jobid)
 		}
 
 		while ((name = get_line_from_file(fp)) != NULL) {
-			if (pyxis_container_match_job(name, jobid)) {
+			if (enroot_container_match_job(name, jobid)) {
 				slurm_error("pyxis: epilog: container %s was not removed", name);
 				leftover += 1;
 			}
@@ -212,7 +213,15 @@ int slurm_spank_job_epilog(spank_t sp, int ac, char **av)
 		return (-1);
 	}
 
-	ret = pyxis_container_cleanup(uid, gid, jobid);
+	switch (config.backend) {
+	case BACKEND_ENROOT:
+		ret = enroot_container_cleanup(uid, gid, jobid);
+		break;
+	case BACKEND_APPTAINER:
+	case BACKEND_PODMAN:
+		slurm_error("pyxis: epilog: backend not yet supported");
+		return (-1);
+	}
 	if (ret < 0) {
 		slurm_error("pyxis: epilog: couldn't cleanup pyxis containers for job %u", jobid);
 		return (-1);

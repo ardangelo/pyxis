@@ -1,16 +1,62 @@
 /*
- * Copyright (c) 2020, NVIDIA CORPORATION. All rights reserved.
+ * Copyright (c) 2020-2026, NVIDIA CORPORATION. All rights reserved.
+ * Copyright (c) 2026, Hewlett Packard Enterprise Development LP.
  */
 
 #ifndef PYXIS_SLURMSTEPD_H_
 #define PYXIS_SLURMSTEPD_H_
 
+#include <linux/limits.h>
+#include <pthread.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <sys/types.h>
+
 #include <slurm/spank.h>
 
+#include "common.h"
+
+struct job_info {
+	uid_t uid;
+	gid_t gid;
+	bool privileged;
+	uint32_t jobid;
+	uint32_t stepid;
+	uint32_t local_task_count;
+	uint32_t total_task_count;
+	char **environ;
+	char cwd[PATH_MAX];
+};
+
+struct shared_memory {
+	pthread_mutex_t mutex;
+	atomic_uint init_tasks;
+	atomic_uint started_tasks;
+	atomic_uint completed_tasks;
+	pid_t pid;
+	pid_t ns_pid;
+};
+
+/* Dispatcher entry points */
 int pyxis_slurmstepd_init(spank_t sp, int ac, char **av);
 
 int pyxis_slurmstepd_post_opt(spank_t sp, int ac, char **av);
 
 int pyxis_slurmstepd_exit(spank_t sp, int ac, char **av);
+
+/* Shared utility functions used by all backends */
+int job_get_env(spank_t sp, struct job_info *job);
+
+int read_proc_environ(pid_t pid, char **result, size_t *size);
+
+struct shared_memory *shm_init(void);
+
+int shm_destroy(struct shared_memory *shm);
+
+int spank_copy_env(spank_t sp, const char *from, const char *to, int overwrite);
+
+bool pytorch_setup_needed(spank_t sp);
+
+int pytorch_setup(spank_t sp);
 
 #endif /* PYXIS_SLURMSTEPD_H_ */
