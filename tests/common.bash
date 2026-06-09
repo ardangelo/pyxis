@@ -1,4 +1,7 @@
 #!/bin/bash
+# Copyright (c) 2019-2026, NVIDIA CORPORATION. All rights reserved.
+# SPDX-FileCopyrightText: Copyright Hewlett Packard Enterprise Development LP
+# SPDX-License-Identifier: Apache-2.0
 
 function log() {
     echo "${@}" >&2
@@ -6,6 +9,24 @@ function log() {
 
 function logf() {
     printf "${@}\n" >&2
+}
+
+# Detect active backend from plugin config
+if [ -z "${PYXIS_BACKEND:-}" ]; then
+    PYXIS_BACKEND=$(grep -oP 'backend=\K\w+' /usr/local/share/pyxis/pyxis.conf 2>/dev/null || echo enroot)
+fi
+export PYXIS_BACKEND
+
+function skip_if_backend() {
+    if [ "$PYXIS_BACKEND" = "$1" ]; then
+        skip "not supported on $1 backend"
+    fi
+}
+
+function skip_unless_backend() {
+    if [ "$PYXIS_BACKEND" != "$1" ]; then
+        skip "requires $1 backend"
+    fi
 }
 
 function run_enroot() {
@@ -19,8 +40,8 @@ function run_enroot() {
 }
 
 function run_srun_unchecked() {
-    log "+ srun -N1 --oversubscribe $@"
-    run srun -N1 --oversubscribe "$@"
+    log "+ srun -N1 --oversubscribe --nodelist=$(hostname -s) $@"
+    run srun -N1 --oversubscribe --nodelist=$(hostname -s) "$@"
 
     log "${output}"
 
@@ -54,4 +75,40 @@ function enroot_cleanup() {
     for name in "$@"; do
 	{ srun enroot remove -f pyxis_${name} || srun enroot remove -f pyxis_${SLURM_JOB_ID}_${name}; } >/dev/null 2>&1
     done
+}
+
+function apptainer_cleanup() {
+    for name in "$@"; do
+        { srun apptainer instance stop "pyxis_${name}" || srun apptainer instance stop "pyxis_${SLURM_JOB_ID}_${name}"; } >/dev/null 2>&1
+    done
+}
+
+function podman_cleanup() {
+    for name in "$@"; do
+        { srun podman stop -t 0 "pyxis_${name}" && srun podman rm -f "pyxis_${name}"; } >/dev/null 2>&1
+        { srun podman stop -t 0 "pyxis_${SLURM_JOB_ID}_${name}" && srun podman rm -f "pyxis_${SLURM_JOB_ID}_${name}"; } >/dev/null 2>&1
+    done
+}
+
+function container_cleanup() {
+    case "$PYXIS_BACKEND" in
+        enroot)    enroot_cleanup "$@" ;;
+        apptainer) apptainer_cleanup "$@" ;;
+        podman)    podman_cleanup "$@" ;;
+    esac
+}
+
+# Small test image shared across all test files
+TEST_DOCKER_IMAGE="docker://alpine:latest"
+TEST_SIF="/tmp/pyxis-test-alpine.sif"
+
+function ensure_test_sif() {
+    if [ ! -f "$TEST_SIF" ]; then
+        apptainer build "$TEST_SIF" "$TEST_DOCKER_IMAGE"
+    fi
+}
+
+function ensure_test_podman_image() {
+    podman image exists docker.io/library/alpine:latest 2>/dev/null || \
+        podman pull docker.io/library/alpine:latest
 }

@@ -1,0 +1,108 @@
+#!/usr/bin/env bats
+# Copyright (c) 2019-2026, NVIDIA CORPORATION. All rights reserved.
+# SPDX-FileCopyrightText: Copyright Hewlett Packard Enterprise Development LP
+# SPDX-License-Identifier: Apache-2.0
+
+# Tests for security hardening and shared infrastructure
+
+load ./common
+
+_sec_tmpdir=""
+
+setup() {
+    _sec_tmpdir=""
+}
+
+teardown() {
+    [ -n "$_sec_tmpdir" ] && rm -rf "$_sec_tmpdir" || true
+}
+
+# ── F9: Mount source validation (all backends) ──────────────────────
+
+@test "F9: nonexistent mount source is rejected" {
+    run_srun_unchecked --container-image="$TEST_DOCKER_IMAGE" \
+        --container-mounts=/nonexistent/path/does/not/exist:/mnt true
+    [ "$status" -ne 0 ]
+    [[ "$output" =~ "does not exist" ]] || [[ "$output" =~ "doesn't exist" ]] || [[ "$output" =~ "no such file or directory" ]]
+}
+
+@test "F9: valid mount source works" {
+    _sec_tmpdir=$(mktemp -d)
+    echo "f9-test" > "${_sec_tmpdir}/f9"
+    run_srun --container-image="$TEST_DOCKER_IMAGE" \
+        --container-mounts="${_sec_tmpdir}:/mnt" cat /mnt/f9
+    [[ "$output" =~ "f9-test" ]]
+}
+
+@test "F9: mount source that is a file works" {
+    _sec_tmpdir=$(mktemp -d)
+    local tmpfile="${_sec_tmpdir}/f9-file"
+    echo "f9-file-test" > "$tmpfile"
+    run_srun --container-image="$TEST_DOCKER_IMAGE" \
+        --container-mounts="${tmpfile}:/mnt/testfile" cat /mnt/testfile
+    [[ "$output" =~ "f9-file-test" ]]
+}
+
+# ── F1: Mount flags escape (enroot) ─────────────────────────────────
+
+@test "F1: mount with valid flags (ro)" {
+    skip_unless_backend enroot
+    _sec_tmpdir=$(mktemp -d)
+    run_srun --container-image="$TEST_DOCKER_IMAGE" \
+        --container-mounts="${_sec_tmpdir}:/mnt:ro" \
+        sh -c 'touch /mnt/test 2>&1 || echo readonly_ok'
+    [[ "$output" =~ "readonly_ok" ]]
+}
+
+# ── F12: Privilege drop (all backends) ──────────────────────────────
+
+@test "F12: container process runs as job UID" {
+    expected_uid=$(id -u)
+    run_srun --container-image="$TEST_DOCKER_IMAGE" id -u
+    [ "$status" -eq 0 ]
+    [[ "${lines[-1]}" = "$expected_uid" ]]
+}
+
+@test "F12: container process runs as job GID" {
+    expected_gid=$(id -g)
+    run_srun --container-image="$TEST_DOCKER_IMAGE" id -g
+    [ "$status" -eq 0 ]
+    [[ "${lines[-1]}" = "$expected_gid" ]]
+}
+
+# ── General security ────────────────────────────────────────────────
+
+@test "security: container cannot write to /etc/shadow on host" {
+    host_shadow_before=$(md5sum /etc/shadow 2>/dev/null | cut -d' ' -f1)
+    run_srun_unchecked --container-image="$TEST_DOCKER_IMAGE" \
+        sh -c 'echo pwned >> /etc/shadow'
+    host_shadow_after=$(md5sum /etc/shadow 2>/dev/null | cut -d' ' -f1)
+    [ "$host_shadow_before" = "$host_shadow_after" ]
+}
+
+@test "security: --container-env passes specified variables" {
+    export PYXIS_SECURITY_TEST="secure_value"
+    run_srun --container-image="$TEST_DOCKER_IMAGE" \
+        --container-env=PYXIS_SECURITY_TEST printenv PYXIS_SECURITY_TEST
+    [[ "${lines[-1]}" = "secure_value" ]]
+    unset PYXIS_SECURITY_TEST
+}
+
+@test "security: supplementary GIDs correctly propagated" {
+    expected_groups=$(id -G)
+    run_srun --container-image="$TEST_DOCKER_IMAGE" id -G
+    [ "$status" -eq 0 ]
+    [[ "${lines[-1]}" = "$expected_groups" ]]
+}
+
+@test "security: path traversal in mount target rejected" {
+    run_srun_unchecked --container-image="$TEST_DOCKER_IMAGE" \
+        --container-mounts=/tmp:../escape true
+    [ "$status" -ne 0 ]
+}
+
+@test "security: --container-mounts path escape via relative source" {
+    run_srun_unchecked --container-image="$TEST_DOCKER_IMAGE" \
+        --container-mounts=../../etc/shadow:/mnt/shadow true
+    [ "$status" -ne 0 ]
+}
