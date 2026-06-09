@@ -462,3 +462,25 @@ fail:
 	free(saved_path);
 	return (rv);
 }
+
+int spank_ensure_path_has_bin(spank_t sp)
+{
+	char path[4096];
+	char *new_path = NULL;
+	spank_err_t rc;
+
+	rc = spank_getenv(sp, "PATH", path, sizeof(path));
+	if (rc != ESPANK_SUCCESS)
+		return (0);
+
+	if (strstr(path, ":/bin") != NULL || strncmp(path, "/bin", 4) == 0)
+		return (0);
+
+	if (asprintf(&new_path, "%s:/bin:/sbin", path) < 0)
+		return (-1);
+
+	rc = spank_setenv(sp, "PATH", new_path, 1);
+	free(new_path);
+
+	return (rc == ESPANK_SUCCESS ? 0 : -1);
+}

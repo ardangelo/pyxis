@@ -796,14 +796,17 @@ static int enroot_create_start_config(char (*path)[PATH_MAX])
 		for (int i = 0; i < context.args->mounts_len; ++i) {
 			char *esc_src = fstab_escape(context.args->mounts[i].source);
 			char *esc_dst = fstab_escape(context.args->mounts[i].target);
-			if (esc_src == NULL || esc_dst == NULL) {
+			char *esc_flags = fstab_escape(context.args->mounts[i].flags);
+			if (esc_src == NULL || esc_dst == NULL || esc_flags == NULL) {
 				free(esc_src);
 				free(esc_dst);
+				free(esc_flags);
 				goto fail;
 			}
-			ret = fprintf(f, "\techo \"%s %s %s\"\n", esc_src, esc_dst, context.args->mounts[i].flags);
+			ret = fprintf(f, "\techo \"%s %s %s\"\n", esc_src, esc_dst, esc_flags);
 			free(esc_src);
 			free(esc_dst);
+			free(esc_flags);
 			if (ret < 0)
 				goto fail;
 		}
@@ -1242,6 +1245,8 @@ int slurm_spank_enroot_task_init(spank_t sp, int ac, char **av)
 		if (ret < 0)
 			goto fail;
 	}
+
+	spank_ensure_path_has_bin(sp);
 
 	if (!context.job.privileged) {
 		ret = setns(context.container.userns_fd, CLONE_NEWUSER);
