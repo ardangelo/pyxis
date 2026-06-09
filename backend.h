@@ -1,5 +1,8 @@
 /*
- * Copyright (c) 2024, Hewlett Packard Enterprise Development LP.
+ * Copyright (c) 2019-2026, NVIDIA CORPORATION. All rights reserved.
+ * Copyright (c) 2026, Hewlett Packard Enterprise Development LP.
+ * SPDX-FileCopyrightText: Copyright Hewlett Packard Enterprise Development LP
+ * SPDX-License-Identifier: Apache-2.0
  *
  * Per-backend slurmstepd and slurmd function declarations.
  *

@@ -1,6 +1,8 @@
 /*
  * Copyright (c) 2020-2026, NVIDIA CORPORATION. All rights reserved.
  * Copyright (c) 2026, Hewlett Packard Enterprise Development LP.
+ * SPDX-FileCopyrightText: Copyright Hewlett Packard Enterprise Development LP
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 #ifndef PYXIS_SLURMSTEPD_H_
@@ -19,6 +21,8 @@
 struct job_info {
 	uid_t uid;
 	gid_t gid;
+	int ngids;
+	gid_t *gids;
 	bool privileged;
 	uint32_t jobid;
 	uint32_t stepid;
@@ -45,6 +49,10 @@ int pyxis_slurmstepd_post_opt(spank_t sp, int ac, char **av);
 int pyxis_slurmstepd_exit(spank_t sp, int ac, char **av);
 
 /* Shared utility functions used by all backends */
+int job_get_info(spank_t sp, struct job_info *job);
+
+int slurm_clear_env(void);
+
 int job_get_env(spank_t sp, struct job_info *job);
 
 int read_proc_environ(pid_t pid, char **result, size_t *size);
@@ -58,5 +66,7 @@ int spank_copy_env(spank_t sp, const char *from, const char *to, int overwrite);
 bool pytorch_setup_needed(spank_t sp);
 
 int pytorch_setup(spank_t sp);
+
+int spank_ensure_path_has_bin(spank_t sp);
 
 #endif /* PYXIS_SLURMSTEPD_H_ */

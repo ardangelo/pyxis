@@ -9,29 +9,24 @@ A pyxis is an [ancient small box or container](https://en.wikipedia.org/wiki/Pyx
 
 * Seamlessly execute the user's task in an unprivileged container.
 * Simple command-line interface.
-* Multiple container backends: [enroot](https://github.com/nvidia/enroot) (default), [Apptainer](https://apptainer.org/), and rootless [Podman](https://podman.io/).
-* Backend selected at runtime via plugstack configuration — no recompilation needed to switch.
+* Pluggable container backend architecture with [enroot](https://github.com/nvidia/enroot) as the default runtime.
+* Backend selected at runtime via `backend=` plugstack configuration.
 * Supports multi-node MPI jobs through [PMI2](https://slurm.schedmd.com/mpi_guide.html) or [PMIx](https://pmix.org/) (requires Slurm support).
 * Allows users to install packages inside the container.
 * Works with shared filesystems.
 * Does not require cluster-wide management of subordinate user/group ids.
 
-## Container Backends
+## Container Backend
 
-Pyxis supports three container backends, selected via the `backend=` option in the plugstack configuration:
+Pyxis uses a pluggable backend architecture. The default backend is [enroot](https://github.com/nvidia/enroot), which provides fast Docker image download with layer caching and sharing across users.
 
 | Backend | Image format | Notes |
 |---------|-------------|-------|
 | **enroot** (default) | Docker URIs (`[USER@][REGISTRY#]IMAGE[:TAG]`) or squashfs files | Fast image caching with layer sharing across users |
-| **apptainer** | SIF files or Docker URIs (`docker://IMAGE[:TAG]`) | Widely available on HPC systems via EPEL/distro packages |
-| **podman** | Docker URIs (`docker://IMAGE[:TAG]`) | Rootless containers using standard OCI tooling |
 
 ## Installation
 
-At least one container runtime must be installed:
-* **enroot** (default backend): [enroot](https://github.com/nvidia/enroot) version `3.1.0` or later
-* **apptainer**: [Apptainer](https://apptainer.org/) version `1.0` or later
-* **podman**: [Podman](https://podman.io/) configured for rootless operation
+Pyxis requires the [enroot](https://github.com/nvidia/enroot) container utility (version `3.1.0`) to be installed.
 
 Since [Slurm 21.08](https://github.com/SchedMD/slurm/blob/slurm-21-08-8-2/RELEASE_NOTES#L119-L121), pyxis must be compiled against the release of Slurm that is going to be deployed on the cluster. Compiling against `spank.h` from a different Slurm release will cause Slurm to prevent pyxis from loading with error `Incompatible plugin version`.
 
@@ -59,24 +54,17 @@ $ sudo ln -s /usr/share/pyxis/pyxis.conf /etc/slurm/plugstack.conf.d/pyxis.conf
 $ sudo systemctl restart slurmd
 ```
 
-### Selecting a Backend
+### Backend Configuration
 
-The default pyxis.conf uses the enroot backend. To use a different backend, edit the plugstack configuration line to include `backend=`:
+The backend is selected via the plugstack configuration. The default is enroot:
 
 ```
-# enroot (default — same as omitting backend=)
 required /usr/local/lib/slurm/spank_pyxis.so
-
-# Apptainer
-required /usr/local/lib/slurm/spank_pyxis.so backend=apptainer
-
-# Rootless Podman
-required /usr/local/lib/slurm/spank_pyxis.so backend=podman
 ```
 
 The `backend=` option can be combined with other plugstack options such as `runtime_path=`, `container_scope=`, and `execute_entrypoint=`.
 
-> **Note:** The backend is configured per-node in plugstack.conf and applies to all jobs on that node. Switching backends only requires editing the configuration and restarting `slurmd` — no recompilation is needed.
+> **Note:** The backend architecture supports adding additional container runtimes without modifying the core plugin.
 
 ## Usage
 Pyxis being a SPANK plugin, the new command-line arguments it introduces are directly added to `srun`.

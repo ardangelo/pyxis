@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: Copyright Hewlett Packard Enterprise Development LP
+# SPDX-License-Identifier: Apache-2.0
 prefix      ?= /usr/local
 libdir      ?= $(prefix)/lib
 datarootdir ?= $(prefix)/share

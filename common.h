@@ -1,3 +1,9 @@
+/*
+ * Copyright (c) 2019-2026, NVIDIA CORPORATION. All rights reserved.
+ * SPDX-FileCopyrightText: Copyright Hewlett Packard Enterprise Development LP
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 #ifndef COMMON_H_
 #define COMMON_H_
 
@@ -85,5 +91,8 @@ char *fstab_escape(const char *s);
 int child_wait_for_pid(pid_t pid);
 
 int close_extra_fds(void);
+
+struct mount_entry;
+int validate_mount_sources(const struct mount_entry *mounts, size_t mounts_len);
 
 #endif /* COMMON_H_ */

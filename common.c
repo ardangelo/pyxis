@@ -1,5 +1,7 @@
 /*
  * Copyright (c) 2019-2026, NVIDIA CORPORATION. All rights reserved.
+ * SPDX-FileCopyrightText: Copyright Hewlett Packard Enterprise Development LP
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 #include <stdarg.h>
@@ -10,11 +12,13 @@
 #include <unistd.h>
 #include <signal.h>
 #include <sys/syscall.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 
 #include <slurm/spank.h>
 
 #include "common.h"
+#include "args.h"
 
 int xasprintf(char **strp, const char *fmt, ...)
 {
@@ -273,4 +277,27 @@ int close_extra_fds(void)
 		return (0);
 
 	return (-1);
+}
+
+int validate_mount_sources(const struct mount_entry *mounts, size_t mounts_len)
+{
+	struct stat st;
+
+	for (size_t i = 0; i < mounts_len; ++i) {
+		const char *source = mounts[i].source;
+
+		if (source[0] != '/')
+			continue;
+
+		if (stat(source, &st) != 0) {
+			if (errno == ENOENT || errno == ENOTDIR) {
+				slurm_error("pyxis: --container-mounts: source path does not exist: %s", source);
+				return (-1);
+			}
+			/* For other errors, let the runtime try the mount and report its own error. */
+			slurm_info("pyxis: --container-mounts: cannot stat source path %s: %s", source, strerror(errno));
+		}
+	}
+
+	return (0);
 }

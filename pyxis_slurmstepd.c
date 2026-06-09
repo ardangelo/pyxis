@@ -1,6 +1,8 @@
 /*
  * Copyright (c) 2019-2026, NVIDIA CORPORATION. All rights reserved.
  * Copyright (c) 2024, Hewlett Packard Enterprise Development LP.
+ * SPDX-FileCopyrightText: Copyright Hewlett Packard Enterprise Development LP
+ * SPDX-License-Identifier: Apache-2.0
  *
  * Multi-backend dispatcher and shared slurmstepd utility functions.
  *
@@ -29,93 +31,93 @@ static enum pyxis_backend active_backend = BACKEND_ENROOT;
 
 int pyxis_slurmstepd_init(spank_t sp, int ac, char **av)
 {
-struct plugin_config config;
+	struct plugin_config config;
 
-if (pyxis_config_parse(&config, ac, av) < 0)
-return (-1);
+	if (pyxis_config_parse(&config, ac, av) < 0)
+		return (-1);
 
-active_backend = config.backend;
+	active_backend = config.backend;
 
-switch (active_backend) {
-case BACKEND_ENROOT:
-return pyxis_slurmstepd_enroot_init(sp, ac, av);
-case BACKEND_APPTAINER:
-case BACKEND_PODMAN:
-slurm_error("pyxis: backend not yet supported");
-return (-1);
-}
+	switch (active_backend) {
+	case BACKEND_ENROOT:
+		return pyxis_slurmstepd_enroot_init(sp, ac, av);
+	case BACKEND_APPTAINER:
+	case BACKEND_PODMAN:
+		slurm_error("pyxis: backend not yet supported");
+		return (-1);
+	}
 
-return (-1);
+	return (-1);
 }
 
 int pyxis_slurmstepd_post_opt(spank_t sp, int ac, char **av)
 {
-switch (active_backend) {
-case BACKEND_ENROOT:
-return pyxis_slurmstepd_enroot_post_opt(sp, ac, av);
-case BACKEND_APPTAINER:
-case BACKEND_PODMAN:
-slurm_error("pyxis: backend not yet supported");
-return (-1);
-}
+	switch (active_backend) {
+	case BACKEND_ENROOT:
+		return pyxis_slurmstepd_enroot_post_opt(sp, ac, av);
+	case BACKEND_APPTAINER:
+	case BACKEND_PODMAN:
+		slurm_error("pyxis: backend not yet supported");
+		return (-1);
+	}
 
-return (-1);
+	return (-1);
 }
 
 int slurm_spank_user_init(spank_t sp, int ac, char **av)
 {
-switch (active_backend) {
-case BACKEND_ENROOT:
-return slurm_spank_enroot_user_init(sp, ac, av);
-case BACKEND_APPTAINER:
-case BACKEND_PODMAN:
-slurm_error("pyxis: backend not yet supported");
-return (-1);
-}
+	switch (active_backend) {
+	case BACKEND_ENROOT:
+		return slurm_spank_enroot_user_init(sp, ac, av);
+	case BACKEND_APPTAINER:
+	case BACKEND_PODMAN:
+		slurm_error("pyxis: backend not yet supported");
+		return (-1);
+	}
 
-return (-1);
+	return (-1);
 }
 
 int slurm_spank_task_init(spank_t sp, int ac, char **av)
 {
-switch (active_backend) {
-case BACKEND_ENROOT:
-return slurm_spank_enroot_task_init(sp, ac, av);
-case BACKEND_APPTAINER:
-case BACKEND_PODMAN:
-slurm_error("pyxis: backend not yet supported");
-return (-1);
-}
+	switch (active_backend) {
+	case BACKEND_ENROOT:
+		return slurm_spank_enroot_task_init(sp, ac, av);
+	case BACKEND_APPTAINER:
+	case BACKEND_PODMAN:
+		slurm_error("pyxis: backend not yet supported");
+		return (-1);
+	}
 
-return (-1);
+	return (-1);
 }
 
 int slurm_spank_task_exit(spank_t sp, int ac, char **av)
 {
-switch (active_backend) {
-case BACKEND_ENROOT:
-return slurm_spank_enroot_task_exit(sp, ac, av);
-case BACKEND_APPTAINER:
-case BACKEND_PODMAN:
-slurm_error("pyxis: backend not yet supported");
-return (-1);
-}
+	switch (active_backend) {
+	case BACKEND_ENROOT:
+		return slurm_spank_enroot_task_exit(sp, ac, av);
+	case BACKEND_APPTAINER:
+	case BACKEND_PODMAN:
+		slurm_error("pyxis: backend not yet supported");
+		return (-1);
+	}
 
-return (-1);
+	return (-1);
 }
 
 int pyxis_slurmstepd_exit(spank_t sp, int ac, char **av)
 {
-switch (active_backend) {
-case BACKEND_ENROOT:
-return pyxis_slurmstepd_enroot_exit(sp, ac, av);
-case BACKEND_APPTAINER:
-case BACKEND_PODMAN:
-slurm_error("pyxis: backend not yet supported");
-return (-1);
-}
+	switch (active_backend) {
+	case BACKEND_ENROOT:
+		return pyxis_slurmstepd_enroot_exit(sp, ac, av);
+	case BACKEND_APPTAINER:
+	case BACKEND_PODMAN:
+		slurm_error("pyxis: backend not yet supported");
+		return (-1);
+	}
 
-return (-1);
+	return (-1);
 }
 
 /*
@@ -184,7 +186,7 @@ int read_proc_environ(pid_t pid, char **result, size_t *size)
 	}
 
 	buf_size = 4096;
-	buf = malloc(buf_size);
+	buf = malloc(buf_size + 1);
 	if (buf == NULL)
 		goto fail;
 
@@ -193,7 +195,7 @@ int read_proc_environ(pid_t pid, char **result, size_t *size)
 
 		if (len >= buf_size) {
 			buf_size *= 2;
-			char *tmp = realloc(buf, buf_size);
+			char *tmp = realloc(buf, buf_size + 1);
 			if (tmp == NULL)
 				goto fail;
 			buf = tmp;
@@ -212,6 +214,12 @@ int read_proc_environ(pid_t pid, char **result, size_t *size)
 		len += n;
 	}
 
+	/* From man 5 proc, there might not be a null byte at the end. */
+	if (len > 0 && buf[len - 1] != '\0') {
+		buf[len] = '\0';
+		len += 1;
+	}
+
 	*result = buf;
 	*size = len;
 	buf = NULL;
@@ -227,6 +235,7 @@ struct shared_memory *shm_init(void)
 {
 	struct shared_memory *shm = NULL;
 	pthread_mutexattr_t mutex_attr;
+	bool mutex_attr_valid = false;
 	int ret;
 
 	shm = mmap(0, sizeof(*shm), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
@@ -238,6 +247,7 @@ struct shared_memory *shm_init(void)
 	ret = pthread_mutexattr_init(&mutex_attr);
 	if (ret != 0)
 		goto fail;
+	mutex_attr_valid = true;
 
 	ret = pthread_mutexattr_setpshared(&mutex_attr, PTHREAD_PROCESS_SHARED);
 	if (ret != 0)
@@ -256,10 +266,13 @@ struct shared_memory *shm_init(void)
 	shm->completed_tasks = 0;
 	shm->pid = -1;
 	shm->ns_pid = -1;
+	pthread_mutexattr_destroy(&mutex_attr);
 
 	return shm;
 
 fail:
+	if (mutex_attr_valid)
+		pthread_mutexattr_destroy(&mutex_attr);
 	if (shm != NULL)
 		munmap(shm, sizeof(*shm));
 	return (NULL);
@@ -347,4 +360,105 @@ int pytorch_setup(spank_t sp)
 	}
 
 	return (0);
+}
+
+int job_get_info(spank_t sp, struct job_info *job)
+{
+	spank_err_t rc;
+	gid_t *spank_gids = NULL;
+	int spank_ngids = 0;
+	int rv = -1;
+
+	rc = spank_get_item(sp, S_JOB_UID, &job->uid);
+	if (rc != ESPANK_SUCCESS) {
+		slurm_error("pyxis: couldn't get job uid: %s", spank_strerror(rc));
+		goto fail;
+	}
+
+	rc = spank_get_item(sp, S_JOB_GID, &job->gid);
+	if (rc != ESPANK_SUCCESS) {
+		slurm_error("pyxis: couldn't get job gid: %s", spank_strerror(rc));
+		goto fail;
+	}
+
+	rc = spank_get_item(sp, S_JOB_SUPPLEMENTARY_GIDS, &spank_gids, &spank_ngids);
+	if (rc != ESPANK_SUCCESS) {
+		slurm_error("pyxis: couldn't get job supplementary gids: %s", spank_strerror(rc));
+		goto fail;
+	}
+	if (spank_ngids > 0 && spank_gids != NULL) {
+		job->gids = malloc(spank_ngids * sizeof(*job->gids));
+		if (job->gids == NULL) {
+			slurm_error("pyxis: couldn't allocate supplementary gids");
+			goto fail;
+		}
+		memcpy(job->gids, spank_gids, spank_ngids * sizeof(*job->gids));
+		job->ngids = spank_ngids;
+	}
+
+	rc = spank_get_item(sp, S_JOB_ID, &job->jobid);
+	if (rc != ESPANK_SUCCESS) {
+		slurm_error("pyxis: couldn't get job ID: %s", spank_strerror(rc));
+		goto fail;
+	}
+
+	rc = spank_get_item(sp, S_JOB_STEPID, &job->stepid);
+	if (rc != ESPANK_SUCCESS) {
+		slurm_error("pyxis: couldn't get job step ID: %s", spank_strerror(rc));
+		goto fail;
+	}
+
+	rc = spank_get_item(sp, S_JOB_LOCAL_TASK_COUNT, &job->local_task_count);
+	if (rc != ESPANK_SUCCESS) {
+		slurm_error("pyxis: couldn't get job local task count: %s", spank_strerror(rc));
+		goto fail;
+	}
+
+	rc = spank_get_item(sp, S_JOB_TOTAL_TASK_COUNT, &job->total_task_count);
+	if (rc != ESPANK_SUCCESS) {
+		slurm_error("pyxis: couldn't get job total task count: %s", spank_strerror(rc));
+		goto fail;
+	}
+
+	/* This should probably be added to the API as a spank_item */
+	rc = spank_getenv(sp, "PWD", job->cwd, sizeof(job->cwd));
+	if (rc != ESPANK_SUCCESS)
+		slurm_info("pyxis: couldn't get job cwd path: %s", spank_strerror(rc));
+
+	job->privileged = (job->uid == 0);
+
+	rv = 0;
+
+fail:
+	return (rv);
+}
+
+/* We do not want to inherit any environment variable from slurmstepd, except PATH */
+int slurm_clear_env(void)
+{
+	int rv = -1;
+	const char *p;
+	char *saved_path = NULL;
+
+	/* It's unclear if the pointer returned by getenv(3) will always persist after clearenv(3), so make a copy. */
+	p = getenv("PATH");
+	if (p != NULL) {
+		saved_path = strdup(p);
+		if (saved_path == NULL)
+			goto fail;
+	}
+
+	if (clearenv() != 0)
+		goto fail;
+
+	if (saved_path != NULL) {
+		if (setenv("PATH", saved_path, 1) < 0)
+			goto fail;
+	}
+
+	rv = 0;
+
+fail:
+	free(saved_path);
+	return (rv);
 }

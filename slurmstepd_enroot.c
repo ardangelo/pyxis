@@ -1,5 +1,7 @@
 /*
  * Copyright (c) 2019-2026, NVIDIA CORPORATION. All rights reserved.
+ * SPDX-FileCopyrightText: Copyright Hewlett Packard Enterprise Development LP
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 #include <linux/limits.h>
@@ -26,13 +28,14 @@
 
 #include <slurm/spank.h>
 
+#include "pyxis_slurmstepd.h"
+#include "backend.h"
 #include "common.h"
 #include "config.h"
 #include "args.h"
 #include "seccomp_filter.h"
 #include "enroot.h"
 #include "importer.h"
-#include "pyxis_slurmstepd.h"
 
 struct container {
 	char *name;
@@ -49,7 +52,11 @@ struct container {
 	int userns_fd;
 	int mntns_fd;
 	int cgroupns_fd;
+	int netns_fd;
+	int ipcns_fd;
+	int utsns_fd;
 };
+
 
 struct plugin_context {
 	bool enabled;
@@ -73,7 +80,7 @@ static struct plugin_context context = {
 	.config = { .runtime_path = { 0 } },
 	.args = NULL,
 	.job = {
-		.uid = -1, .gid = -1, .privileged = false,
+		.uid = -1, .gid = -1, .ngids = 0, .gids = NULL, .privileged = false,
 		.jobid = 0, .stepid = 0,
 		.local_task_count = 0, .total_task_count = 0,
 		.environ = NULL, .cwd = { 0 }
@@ -83,7 +90,7 @@ static struct plugin_context context = {
 		.reuse_rootfs = false, .reuse_ns = false, .temporary_rootfs = false,
 		.use_enroot_import = false, .use_enroot_load = false,
 		.use_importer = false, .use_squashfuse = false,
-		.userns_fd = -1, .mntns_fd = -1, .cgroupns_fd = -1,
+		.userns_fd = -1, .mntns_fd = -1, .cgroupns_fd = -1, .netns_fd = -1, .ipcns_fd = -1, .utsns_fd = -1,
 	},
 	.user_init_rv = 0,
 };
@@ -91,6 +98,13 @@ static struct plugin_context context = {
 static bool pyxis_execute_entrypoint(void)
 {
 	return context.args->entrypoint == 1 || (context.args->entrypoint == -1 && context.config.execute_entrypoint == true);
+}
+
+static bool pyxis_can_direct_start_squashfs(void)
+{
+	return context.config.use_squashfuse &&
+	       context.container.temporary_rootfs &&
+	       context.args->container_save == NULL;
 }
 
 int pyxis_slurmstepd_enroot_init(spank_t sp, int ac, char **av)
@@ -112,52 +126,15 @@ int pyxis_slurmstepd_enroot_init(spank_t sp, int ac, char **av)
 	return (0);
 }
 
-static int job_get_info(spank_t sp, struct job_info *job)
+static int enroot_job_get_info(spank_t sp, struct job_info *job)
 {
 	spank_err_t rc;
 	char allow_superuser[] = "false";
-	int rv = -1;
+	int ret;
 
-	rc = spank_get_item(sp, S_JOB_UID, &job->uid);
-	if (rc != ESPANK_SUCCESS) {
-		slurm_error("pyxis: couldn't get job uid: %s", spank_strerror(rc));
-		goto fail;
-	}
-
-	rc = spank_get_item(sp, S_JOB_GID, &job->gid);
-	if (rc != ESPANK_SUCCESS) {
-		slurm_error("pyxis: couldn't get job gid: %s", spank_strerror(rc));
-		goto fail;
-	}
-
-	rc = spank_get_item(sp, S_JOB_ID, &job->jobid);
-	if (rc != ESPANK_SUCCESS) {
-		slurm_error("pyxis: couldn't get job ID: %s", spank_strerror(rc));
-		goto fail;
-	}
-
-	rc = spank_get_item(sp, S_JOB_STEPID, &job->stepid);
-	if (rc != ESPANK_SUCCESS) {
-		slurm_error("pyxis: couldn't get job step ID: %s", spank_strerror(rc));
-		goto fail;
-	}
-
-	rc = spank_get_item(sp, S_JOB_LOCAL_TASK_COUNT, &job->local_task_count);
-	if (rc != ESPANK_SUCCESS) {
-		slurm_error("pyxis: couldn't get job local task count: %s", spank_strerror(rc));
-		goto fail;
-	}
-
-	rc = spank_get_item(sp, S_JOB_TOTAL_TASK_COUNT, &job->total_task_count);
-	if (rc != ESPANK_SUCCESS) {
-		slurm_error("pyxis: couldn't get job total task count: %s", spank_strerror(rc));
-		goto fail;
-	}
-
-	/* This should probably be added to the API as a spank_item */
-	rc = spank_getenv(sp, "PWD", job->cwd, sizeof(job->cwd));
-	if (rc != ESPANK_SUCCESS)
-		slurm_info("pyxis: couldn't get job cwd path: %s", spank_strerror(rc));
+	ret = job_get_info(sp, job);
+	if (ret < 0)
+		return (-1);
 
 	rc = spank_getenv(sp, "ENROOT_ALLOW_SUPERUSER", allow_superuser, sizeof(allow_superuser));
 	if (rc == ESPANK_SUCCESS) {
@@ -167,11 +144,9 @@ static int job_get_info(spank_t sp, struct job_info *job)
 		}
 	}
 
-	rv = 0;
-
-fail:
-	return (rv);
+	return (0);
 }
+
 
 /* As root, create the per-user runtime directory where temporary squashfs files are stored. */
 static int enroot_create_user_runtime_dir(void)
@@ -213,7 +188,7 @@ int pyxis_slurmstepd_enroot_post_opt(spank_t sp, int ac, char **av)
 
 	context.enabled = true;
 
-	ret = job_get_info(sp, &context.job);
+	ret = enroot_job_get_info(sp, &context.job);
 	if (ret < 0)
 		return (-1);
 
@@ -234,36 +209,6 @@ static int enroot_new_log(void)
 		slurm_info("pyxis: couldn't create in-memory log file: %s", strerror(errno));
 
 	return (context.log_fd);
-}
-
-/* We do not want to inherit any environment variable from slurmstepd, except PATH */
-static int slurm_clear_env(void)
-{
-	int rv = -1;
-	const char *p;
-	char *saved_path = NULL;
-
-	/* It's unclear if the pointer returned by getenv(3) will always persist after clearenv(3), so make a copy. */
-	p = getenv("PATH");
-	if (p != NULL) {
-		saved_path = strdup(p);
-		if (saved_path == NULL)
-			goto fail;
-	}
-
-	if (clearenv() != 0)
-		goto fail;
-
-	if (saved_path != NULL) {
-		if (setenv("PATH", saved_path, 1) < 0)
-			goto fail;
-	}
-
-	rv = 0;
-
-fail:
-	free(saved_path);
-	return (rv);
 }
 
 /*
@@ -325,12 +270,31 @@ static int enroot_import_job_env(char **env)
 	return (0);
 }
 
+static int setenv_unsigned(const char *name, unsigned int value)
+{
+	int ret;
+	char buf[11];
+
+	ret = snprintf(buf, sizeof(buf), "%u", value);
+	if (ret < 0 || ret >= sizeof(buf))
+		return (-1);
+
+	return setenv(name, buf, 1);
+}
+
 static int enroot_set_env(void)
 {
 	if (slurm_clear_env() < 0)
 		return (-1);
 
 	if (enroot_import_job_env(context.job.environ) < 0)
+		return (-1);
+
+	/* Use SPANK job credentials instead of task cleanup environment values. */
+	if (setenv_unsigned("SLURM_JOB_UID", context.job.uid) < 0)
+		return (-1);
+
+	if (setenv_unsigned("SLURM_JOB_GID", context.job.gid) < 0)
 		return (-1);
 
 	if (context.args->mount_home == 0) {
@@ -363,6 +327,21 @@ static int enroot_set_env(void)
 		/* If writable/readonly was not set by the user, we rely on the setting specified in the enroot config. */
 	}
 
+	if (context.args->unshare_net == 1) {
+		if (setenv("ENROOT_UNSHARE_NET", "y", 1) < 0)
+			return (-1);
+	}
+
+	if (context.args->unshare_ipc == 1) {
+		if (setenv("ENROOT_UNSHARE_IPC", "y", 1) < 0)
+			return (-1);
+	}
+
+	if (context.args->unshare_uts == 1) {
+		if (setenv("ENROOT_UNSHARE_UTS", "y", 1) < 0)
+			return (-1);
+	}
+
 	if (setenv("PYXIS_RUNTIME_PATH", context.config.runtime_path, 1) < 0)
 		return (-1);
 
@@ -374,17 +353,20 @@ static int enroot_set_env(void)
 
 static pid_t enroot_exec_ctx(char *const argv[])
 {
-	return enroot_exec(context.job.uid, context.job.gid, enroot_new_log(), enroot_set_env, argv);
+	return enroot_exec(context.job.uid, context.job.gid, context.job.ngids, context.job.gids,
+			   enroot_new_log(), enroot_set_env, argv);
 }
 
 static int enroot_exec_wait_ctx(char *const argv[])
 {
-	return enroot_exec_wait(context.job.uid, context.job.gid, enroot_new_log(), enroot_set_env, argv);
+	return enroot_exec_wait(context.job.uid, context.job.gid, context.job.ngids, context.job.gids,
+				enroot_new_log(), enroot_set_env, argv);
 }
 
 static FILE *enroot_exec_output_ctx(char *const argv[])
 {
-	return enroot_exec_output(context.job.uid, context.job.gid, enroot_set_env, argv);
+	return enroot_exec_output(context.job.uid, context.job.gid, context.job.ngids, context.job.gids,
+				  enroot_set_env, argv);
 }
 
 static void enroot_print_log_ctx(bool error)
@@ -460,6 +442,7 @@ fail:
 	return (rv);
 }
 
+
 static const char *container_deny_env[] = {
 	"LANG",
 	"LANGUAGE",
@@ -532,7 +515,7 @@ static int enroot_container_create(void)
 	struct timespec start_time, end_time;
 	int rv = -1;
 
-	if (context.container.use_squashfuse) {
+	if (context.container.use_squashfuse && !context.container.use_importer) {
 		slurm_info("pyxis: skipping container creation (squashfuse enabled)");
 		return 0;
 	}
@@ -580,15 +563,20 @@ static int enroot_container_create(void)
 		} else if (context.container.use_importer) {
 			/* Use external importer to get squashfs file */
 			ret = importer_exec_get(context.config.importer_path, context.job.uid, context.job.gid,
+						context.job.ngids, context.job.gids,
 						enroot_set_env, enroot_uri, &context.container.squashfs_path);
 			if (ret < 0) {
 				slurm_error("pyxis: failed to import docker image: %s (importer: %s)", context.args->image, context.config.importer_path);
 				goto fail;
 			}
 			slurm_spank_log("pyxis: imported docker image: %s", context.args->image);
+
+			if (context.container.use_squashfuse) {
+				slurm_info("pyxis: using importer squashfs directly: %s", context.container.squashfs_path);
+			}
 		}
 
-		if (context.container.squashfs_path != NULL) {
+		if (context.container.squashfs_path != NULL && !context.container.use_squashfuse) {
 			slurm_info("pyxis: creating container filesystem: %s", context.container.name);
 
 			ret = enroot_exec_wait_ctx((char *const[]){ "enroot", "create", "--name", context.container.name, context.container.squashfs_path, NULL });
@@ -616,15 +604,74 @@ fail:
 	}
 
 	if (context.container.use_importer) {
-		ret = importer_exec_release(context.config.importer_path, context.job.uid, context.job.gid,
-					    enroot_set_env);
-		if (ret < 0)
-			slurm_info("pyxis: could not call importer release");
-		free(context.container.squashfs_path);
-		context.container.squashfs_path = NULL;
+		bool release_importer = false;
+
+		/* Direct squashfuse startup needs the importer path until task cleanup. */
+		if (rv < 0) {
+			release_importer = true;
+		} else if (!context.container.use_squashfuse) {
+			release_importer = true;
+		}
+
+		if (release_importer) {
+			ret = importer_exec_release(context.config.importer_path, context.job.uid, context.job.gid,
+						    context.job.ngids, context.job.gids,
+						    enroot_set_env);
+			if (ret < 0)
+				slurm_info("pyxis: could not call importer release");
+			free(context.container.squashfs_path);
+			context.container.squashfs_path = NULL;
+		}
 	}
 
 	return (rv);
+}
+
+static int container_resolve_ns(pid_t pid, const char *name, int *fd_out)
+{
+	char target_path[64];
+	char self_path[64];
+	struct stat self_stat, target_stat;
+	int target_fd;
+	int ret;
+
+	*fd_out = -1;
+
+	ret = snprintf(target_path, sizeof(target_path), "/proc/%d/ns/%s", pid, name);
+	if (ret < 0 || (size_t)ret >= sizeof(target_path))
+		return (-1);
+
+	target_fd = open(target_path, O_RDONLY | O_CLOEXEC);
+	if (target_fd < 0) {
+		slurm_error("pyxis: unable to open %s namespace file: %s", name, strerror(errno));
+		return (-1);
+	}
+
+	ret = snprintf(self_path, sizeof(self_path), "/proc/self/ns/%s", name);
+	if (ret < 0 || (size_t)ret >= sizeof(self_path))
+		goto fail;
+
+	if (stat(self_path, &self_stat) < 0) {
+		slurm_error("pyxis: unable to stat self %s namespace: %s", name, strerror(errno));
+		goto fail;
+	}
+	if (fstat(target_fd, &target_stat) < 0) {
+		slurm_error("pyxis: unable to fstat container %s namespace: %s", name, strerror(errno));
+		goto fail;
+	}
+
+	if (self_stat.st_dev == target_stat.st_dev && self_stat.st_ino == target_stat.st_ino) {
+		/* Same namespace */
+		xclose(target_fd);
+		return (0);
+	}
+
+	*fd_out = target_fd;
+	return (0);
+
+fail:
+	xclose(target_fd);
+	return (-1);
 }
 
 static int container_get_namespaces(pid_t pid, struct container *container)
@@ -664,6 +711,27 @@ static int container_get_namespaces(pid_t pid, struct container *container)
 		goto fail;
 	}
 
+	if (container_resolve_ns(pid, "net", &container->netns_fd) < 0)
+		goto fail;
+	if (context.args->unshare_net == 1 && container->netns_fd < 0) {
+		slurm_error("pyxis: error: --container-unshare=net requested but the container is not in a separate network namespace");
+		goto fail;
+	}
+
+	if (container_resolve_ns(pid, "ipc", &container->ipcns_fd) < 0)
+		goto fail;
+	if (context.args->unshare_ipc == 1 && container->ipcns_fd < 0) {
+		slurm_error("pyxis: error: --container-unshare=ipc requested but the container is not in a separate IPC namespace");
+		goto fail;
+	}
+
+	if (container_resolve_ns(pid, "uts", &container->utsns_fd) < 0)
+		goto fail;
+	if (context.args->unshare_uts == 1 && container->utsns_fd < 0) {
+		slurm_error("pyxis: error: --container-unshare=uts requested but the container is not in a separate UTS namespace");
+		goto fail;
+	}
+
 	rv = 0;
 
 fail:
@@ -697,29 +765,6 @@ static int container_get_cwd(pid_t pid, struct container *container)
 	return (0);
 }
 
-static int validate_mount_sources(void)
-{
-	struct stat st;
-
-	for (size_t i = 0; i < context.args->mounts_len; ++i) {
-		const char *source = context.args->mounts[i].source;
-
-		if (source[0] != '/')
-			continue;
-
-		if (stat(source, &st) != 0) {
-			if (errno == ENOENT || errno == ENOTDIR) {
-				slurm_error("pyxis: --container-mounts: source path does not exist: %s", source);
-				return (-1);
-			}
-			/* For other errors, let enroot try the mount and report its own error. */
-			slurm_info("pyxis: --container-mounts: cannot stat source path %s: %s", source, strerror(errno));
-		}
-	}
-
-	return (0);
-}
-
 static int enroot_create_start_config(char (*path)[PATH_MAX])
 {
 	int ret;
@@ -729,7 +774,7 @@ static int enroot_create_start_config(char (*path)[PATH_MAX])
 	char *line = NULL;
 	int rv = -1;
 
-	ret = validate_mount_sources();
+	ret = validate_mount_sources(context.args->mounts, context.args->mounts_len);
 	if (ret < 0)
 		goto fail;
 
@@ -875,11 +920,15 @@ static pid_t enroot_container_start(void)
 
 	if (WIFEXITED(status) && (ret = WEXITSTATUS(status)) != 0) {
 		slurm_error("pyxis: container start failed with error code: %d", ret);
+		if (pyxis_execute_entrypoint())
+			slurm_error("pyxis: if the image has an unusual entrypoint, try using --no-container-entrypoint");
 		goto fail;
 	}
 
 	if (!WIFSTOPPED(status)) {
 		slurm_error("pyxis: container exited too soon");
+		if (pyxis_execute_entrypoint())
+			slurm_error("pyxis: if the image has an unusual entrypoint, try using --no-container-entrypoint");
 		goto fail;
 	}
 
@@ -1015,15 +1064,16 @@ int slurm_spank_enroot_user_init(spank_t sp, int ac, char **av)
 				goto fail;
 
 			/* Check if we should mount the squashfs directly instead of creating a container */
-			if (context.config.use_squashfuse &&
-			    context.container.temporary_rootfs &&
-			    context.args->container_save == NULL) {
+			if (pyxis_can_direct_start_squashfs()) {
 				context.container.use_squashfuse = true;
 			}
 		} else {
 			/* Determine how the image is going to be loaded */
 			if (context.config.importer_path[0] != '\0') {
 				context.container.use_importer = true;
+				/* Record direct squashfuse mode before task contexts fork. */
+				if (pyxis_can_direct_start_squashfs())
+					context.container.use_squashfuse = true;
 			} else {
 				/* No importer configured, use the builtin enroot import/load path */
 				context.container.use_enroot_load = context.config.use_enroot_load &&
@@ -1074,11 +1124,16 @@ static int enroot_start_once(struct container *container, struct shared_memory *
 	int ret;
 	int rv = -1;
 
-	if (pthread_mutex_lock(&shm->mutex) == EOWNERDEAD) {
+	ret = pthread_mutex_lock(&shm->mutex);
+	if (ret == EOWNERDEAD) {
 		pthread_mutex_consistent(&shm->mutex);
+		slurm_error("pyxis: a previous task terminated unexpectedly during container setup");
 		shm->pid = -1;
 		shm->ns_pid = -1;
 		goto fail;
+	} else if (ret != 0) {
+		slurm_error("pyxis: failed to acquire container setup lock: %s", strerror(ret));
+		return (-1);
 	}
 
 	shm->init_tasks += 1;
@@ -1091,13 +1146,24 @@ static int enroot_start_once(struct container *container, struct shared_memory *
 				goto fail;
 		}
 		shm->pid = enroot_container_start();
+		if (shm->pid < 0 && container->use_importer && container->use_squashfuse) {
+			ret = importer_exec_release(context.config.importer_path, context.job.uid, context.job.gid,
+						    context.job.ngids, context.job.gids,
+						    enroot_set_env);
+			if (ret < 0)
+				slurm_info("pyxis: could not call importer release");
+			free(container->squashfs_path);
+			container->squashfs_path = NULL;
+		}
 
 		if (!container->reuse_ns)
 			shm->ns_pid = shm->pid;
 	}
 
-	if (shm->pid < 0 || shm->ns_pid < 0)
+	if (shm->pid < 0 || shm->ns_pid < 0) {
+		slurm_error("pyxis: container was not started successfully by another task");
 		goto fail;
+	}
 
 	rv = 0;
 
@@ -1148,12 +1214,8 @@ int slurm_spank_enroot_task_init(spank_t sp, int ac, char **av)
 		goto fail;
 
 	ret = enroot_start_once(&context.container, context.shm);
-	if (ret < 0) {
-		slurm_error("pyxis: couldn't start container");
-		if (pyxis_execute_entrypoint())
-			slurm_error("pyxis: if the image has an unusual entrypoint, try using --no-container-entrypoint");
+	if (ret < 0)
 		goto fail;
-	}
 
 	ret = container_get_namespaces(context.shm->ns_pid, &context.container);
 	if (ret < 0) {
@@ -1172,6 +1234,8 @@ int slurm_spank_enroot_task_init(spank_t sp, int ac, char **av)
 		slurm_error("pyxis: couldn't read container environment");
 		goto fail;
 	}
+
+	/* Ensure /bin and /sbin are in PATH for containers that lack /usr/bin symlinks (e.g. Alpine) */
 
 	if (pytorch_setup_needed(sp)) {
 		ret = pytorch_setup(sp);
@@ -1199,6 +1263,30 @@ int slurm_spank_enroot_task_init(spank_t sp, int ac, char **av)
 	if (ret < 0) {
 		slurm_error("pyxis: couldn't join mount namespace: %s", strerror(errno));
 		goto fail;
+	}
+
+	if (context.container.ipcns_fd >= 0) {
+		ret = setns(context.container.ipcns_fd, CLONE_NEWIPC);
+		if (ret < 0) {
+			slurm_error("pyxis: couldn't join IPC namespace: %s", strerror(errno));
+			goto fail;
+		}
+	}
+
+	if (context.container.utsns_fd >= 0) {
+		ret = setns(context.container.utsns_fd, CLONE_NEWUTS);
+		if (ret < 0) {
+			slurm_error("pyxis: couldn't join UTS namespace: %s", strerror(errno));
+			goto fail;
+		}
+	}
+
+	if (context.container.netns_fd >= 0) {
+		ret = setns(context.container.netns_fd, CLONE_NEWNET);
+		if (ret < 0) {
+			slurm_error("pyxis: couldn't join network namespace: %s", strerror(errno));
+			goto fail;
+		}
 	}
 
 	/* No need to chdir(root) + chroot(".") since enroot does a pivot_root. */
@@ -1294,6 +1382,7 @@ static int enroot_cleanup(void)
 
 	if (context.container.use_importer) {
 		ret = importer_exec_release(context.config.importer_path, context.job.uid, context.job.gid,
+					    context.job.ngids, context.job.gids,
 					    enroot_set_env);
 		if (ret < 0) {
 			slurm_info("pyxis: failed to call importer release");
@@ -1348,6 +1437,8 @@ int pyxis_slurmstepd_enroot_exit(spank_t sp, int ac, char **av)
 	free(context.container.squashfs_path);
 	free(context.container.save_path);
 
+	free(context.job.gids);
+
 	if (context.job.environ != NULL) {
 		for (int i = 0; context.job.environ[i] != NULL; ++i)
 			free(context.job.environ[i]);
@@ -1357,6 +1448,9 @@ int pyxis_slurmstepd_enroot_exit(spank_t sp, int ac, char **av)
 	xclose(context.container.userns_fd);
 	xclose(context.container.mntns_fd);
 	xclose(context.container.cgroupns_fd);
+	xclose(context.container.netns_fd);
+	xclose(context.container.ipcns_fd);
+	xclose(context.container.utsns_fd);
 	free(context.container.cwd_path);
 	xclose(context.log_fd);
 

@@ -1,5 +1,7 @@
 /*
  * Copyright (c) 2019-2026, NVIDIA CORPORATION. All rights reserved.
+ * SPDX-FileCopyrightText: Copyright Hewlett Packard Enterprise Development LP
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 #include <errno.h>
