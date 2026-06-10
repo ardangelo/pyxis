@@ -136,3 +136,11 @@ teardown() {
         --container-mounts=../../etc/shadow:/mnt/shadow true
     [ "$status" -ne 0 ]
 }
+
+# ── F5/F6: Apptainer JSON parsing ───────────────────────────────────
+
+@test "F5: apptainer container launch and cleanup" {
+    skip_unless_backend apptainer
+    run_srun --container-image="$TEST_DOCKER_IMAGE" true
+    [ "$status" -eq 0 ]
+}

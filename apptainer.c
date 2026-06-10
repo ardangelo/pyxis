@@ -1,6 +1,8 @@
 /*
  * Copyright (c) 2020, NVIDIA CORPORATION. All rights reserved.
  * Copyright (c) 2026, Hewlett Packard Enterprise Development LP.
+ * SPDX-FileCopyrightText: Copyright Hewlett Packard Enterprise Development LP
+ * SPDX-License-Identifier: Apache-2.0
  *
  * Apptainer execution layer for Pyxis.
  */

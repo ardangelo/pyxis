@@ -23,6 +23,7 @@ Pyxis uses a pluggable backend architecture. The default backend is [enroot](htt
 | Backend | Image format | Notes |
 |---------|-------------|-------|
 | **enroot** (default) | Docker URIs (`[USER@][REGISTRY#]IMAGE[:TAG]`) or squashfs files | Fast image caching with layer sharing across users |
+| **apptainer** | SIF files or Docker URIs (`docker://IMAGE[:TAG]`) | Widely available on HPC systems; host /dev propagation means no device passthrough flags needed |
 
 ## Installation
 
@@ -59,7 +60,11 @@ $ sudo systemctl restart slurmd
 The backend is selected via the plugstack configuration. The default is enroot:
 
 ```
+# enroot (default)
 required /usr/local/lib/slurm/spank_pyxis.so
+
+# Apptainer
+required /usr/local/lib/slurm/spank_pyxis.so backend=apptainer
 ```
 
 The `backend=` option can be combined with other plugstack options such as `runtime_path=`, `container_scope=`, and `execute_entrypoint=`.
