@@ -23,7 +23,7 @@ Pyxis uses a pluggable backend architecture. The default backend is [enroot](htt
 | Backend | Image format | Notes |
 |---------|-------------|-------|
 | **enroot** (default) | Docker URIs (`[USER@][REGISTRY#]IMAGE[:TAG]`) or squashfs files | Fast image caching with layer sharing across users |
-| **apptainer** | SIF files or Docker URIs (`docker://IMAGE[:TAG]`) | Widely available on HPC systems; host /dev propagation means no device passthrough flags needed |
+| **apptainer** | SIF files (pre-built with `apptainer build`) | Widely available on HPC systems; host /dev propagation means no device passthrough flags needed |
 
 ## Installation
 
@@ -79,9 +79,10 @@ $ srun --help
 ...
       --container-image=[USER@][REGISTRY#]IMAGE[:TAG]|PATH
                               [pyxis] the image to use for the container
-                              filesystem. Can be either a docker image URI
-                              or a path to a container image file on the
-                              remote host filesystem.
+                              filesystem. Can be a docker image URI (enroot
+                              backend), a podman image reference (podman
+                              backend), or a path to a SIF file (apptainer
+                              backend).
 
       --container-mounts=SRC:DST[:FLAGS][,SRC:DST...]
                               [pyxis] bind mount[s] inside the container. Mount
@@ -170,6 +171,21 @@ EOF
 $ cat slurm.out
 pyxis: importing docker image: nvcr.io#nvidia/pytorch:21.12-py3
 1.11.0a0+b6df043
+```
+
+### Apptainer backend
+The Apptainer backend accepts only pre-built SIF file paths (no docker:// URI conversion):
+```console
+$ # Build a SIF once, then reference it in every job
+$ apptainer build alpine.sif docker://alpine:latest
+
+$ srun --container-image=./alpine.sif cat /etc/os-release
+NAME="Alpine Linux"
+```
+If the SIF file does not exist, the plugin prints a clear diagnostic:
+```
+pyxis: container image not found: ./missing.sif: No such file or directory
+pyxis: the apptainer backend requires a pre-built SIF file path
 ```
 As `#` is the character used to start a `SBATCH` comment, this character needs to be escaped when also used in `--container-image` as a separator between the registry and the image name.
 

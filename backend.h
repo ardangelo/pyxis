@@ -28,4 +28,14 @@ int slurm_spank_enroot_task_init(spank_t sp, int ac, char **av);
 int slurm_spank_enroot_task_exit(spank_t sp, int ac, char **av);
 int enroot_container_cleanup(uid_t uid, gid_t gid, uint32_t jobid);
 
+/* Apptainer backend (slurmstepd_apptainer.c, pyxis_slurmd.c) */
+int pyxis_slurmstepd_apptainer_init(spank_t sp, int ac, char **av);
+int pyxis_slurmstepd_apptainer_post_opt(spank_t sp, int ac, char **av);
+int pyxis_slurmstepd_apptainer_exit(spank_t sp, int ac, char **av);
+int slurm_spank_apptainer_user_init(spank_t sp, int ac, char **av);
+int slurm_spank_apptainer_task_init_privileged(spank_t sp, int ac, char **av);
+int slurm_spank_apptainer_task_init(spank_t sp, int ac, char **av);
+int slurm_spank_apptainer_task_exit(spank_t sp, int ac, char **av);
+int apptainer_container_cleanup(uid_t uid, gid_t gid, uint32_t jobid);
+
 #endif /* BACKEND_H_ */

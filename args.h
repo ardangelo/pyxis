@@ -37,6 +37,8 @@ struct plugin_args {
 	int unshare_uts;
 	char **env_vars;
 	size_t env_vars_len;
+	char **run_args;
+	size_t run_args_len;
 };
 
 struct plugin_args *pyxis_args_register(spank_t sp);

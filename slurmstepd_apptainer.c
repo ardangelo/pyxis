@@ -38,7 +38,6 @@ struct container {
 	char *save_path;
 	bool reuse_rootfs;
 	bool reuse_ns;
-	bool temporary_image;
 	bool temporary_rootfs;
 	int userns_fd;
 	int mntns_fd;
@@ -70,7 +69,7 @@ static struct plugin_context context = {
 	},
 	.container = {
 		.name = NULL, .image_path = NULL, .save_path = NULL,
-		.reuse_rootfs = false, .reuse_ns = false, .temporary_image = false, .temporary_rootfs = false,
+		.reuse_rootfs = false, .reuse_ns = false, .temporary_rootfs = false,
 		.userns_fd = -1, .mntns_fd = -1, .cgroupns_fd = -1, .cwd_fd = -1
 	},
 	.user_init_rv = 0,
@@ -96,34 +95,6 @@ int pyxis_slurmstepd_apptainer_init(spank_t sp, int ac, char **av)
 }
 
 
-/* As root, create the per-user runtime directory where temporary SIF images are stored. */
-static int apptainer_create_user_runtime_dir(void)
-{
-	int ret;
-	char path[PATH_MAX];
-
-	ret = snprintf(path, sizeof(path), "%s/%u", context.config.runtime_path, context.job.uid);
-	if (ret < 0 || ret >= sizeof(path))
-		return (-1);
-
-	ret = mkdir(path, 0700);
-	if (ret < 0 && errno != EEXIST) {
-		slurm_error("pyxis: couldn't mkdir %s: %s", path, strerror(errno));
-		return (-1);
-	}
-	if (ret < 0 && errno == EEXIST)
-		return (0);
-
-	ret = chown(path, context.job.uid, context.job.gid);
-	if (ret < 0) {
-		slurm_error("pyxis: couldn't chown %s: %s", path, strerror(errno));
-		rmdir(path);
-		return (-1);
-	}
-
-	return (0);
-}
-
 int pyxis_slurmstepd_apptainer_post_opt(spank_t sp, int ac, char **av)
 {
 	int ret;
@@ -137,9 +108,6 @@ int pyxis_slurmstepd_apptainer_post_opt(spank_t sp, int ac, char **av)
 	if (ret < 0)
 		return (-1);
 
-	ret = apptainer_create_user_runtime_dir();
-	if (ret < 0)
-		return (-1);
 
 	return (0);
 }
@@ -355,56 +323,6 @@ static int spank_import_container_env(spank_t sp, pid_t pid)
 
 fail:
 	free(proc_environ);
-	return (rv);
-}
-
-static int apptainer_container_create(void)
-{
-	int ret;
-	char *docker_uri = NULL;
-	int rv = -1;
-
-	if (context.container.temporary_image) {
-		if (strncmp("docker://", context.args->image, sizeof("docker://") - 1) == 0) {
-			docker_uri = strdup(context.args->image);
-			if (docker_uri == NULL)
-				goto fail;
-		} else {
-			/*
-			 * Translate enroot-style URIs to Apptainer docker:// URIs.
-			 * Enroot uses REGISTRY#IMAGE:TAG; Apptainer uses docker://REGISTRY/IMAGE:TAG
-			 */
-			char *image_copy = strdup(context.args->image);
-			if (image_copy == NULL)
-				goto fail;
-			/* Replace '#' with '/' if present (enroot URI compat) */
-			for (char *p = image_copy; *p; p++) {
-				if (*p == '#') { *p = '/'; break; }
-			}
-			ret = xasprintf(&docker_uri, "docker://%s", image_copy);
-			free(image_copy);
-			if (ret < 0)
-				goto fail;
-		}
-
-		if (context.job.total_task_count == 0 || context.job.total_task_count == 1)
-			slurm_spank_log("pyxis: pulling container image: %s", context.args->image);
-
-		ret = apptainer_exec_wait_ctx((char *const[]){ "apptainer", "pull", "--force",
-							       context.container.image_path, docker_uri, NULL });
-		if (ret < 0) {
-			slurm_error("pyxis: failed to pull container image");
-			apptainer_print_log_ctx(true);
-			goto fail;
-		}
-		slurm_spank_log("pyxis: pulled container image: %s", context.args->image);
-	}
-
-	rv = 0;
-
-fail:
-	free(docker_uri);
-
 	return (rv);
 }
 
@@ -735,19 +653,27 @@ int slurm_spank_apptainer_user_init(spank_t sp, int ac, char **av)
 	}
 
 	if (!context.container.reuse_rootfs) {
-		if (strspn(context.args->image, "./") > 0) {
-			/* Assume `image` is a path to a SIF or squashfs file. */
-			if (strnlen(context.args->image, PATH_MAX) >= PATH_MAX)
-				goto fail;
-
-			context.container.image_path = strdup(context.args->image);
-		} else {
-			ret = xasprintf(&context.container.image_path, "%s/%u/%u.%u.sif",
-					context.config.runtime_path, context.job.uid, context.job.jobid, context.job.stepid);
-			if (ret < 0 || ret >= PATH_MAX)
-				goto fail;
-			context.container.temporary_image = true;
+		if (context.args->image == NULL) {
+			slurm_error("pyxis: --container-image is required");
+			goto fail;
 		}
+
+		if (strnlen(context.args->image, PATH_MAX) >= PATH_MAX) {
+			slurm_error("pyxis: container image path too long");
+			goto fail;
+		}
+
+		/* Apptainer accepts only SIF file paths (no docker:// URI conversion). */
+		if (access(context.args->image, R_OK) != 0) {
+			slurm_error("pyxis: container image not found: %s: %s",
+				    context.args->image, strerror(errno));
+			slurm_error("pyxis: the apptainer backend requires a pre-built SIF file path");
+			goto fail;
+		}
+
+		context.container.image_path = strdup(context.args->image);
+		if (context.container.image_path == NULL)
+			goto fail;
 	}
 
 	if (context.container.reuse_ns && context.args->mounts_len > 0) {
@@ -777,7 +703,6 @@ fail:
 }
 static int apptainer_start_once(struct container *container, struct shared_memory *shm)
 {
-	int ret;
 	int rv = -1;
 
 	if (pthread_mutex_lock(&shm->mutex) == EOWNERDEAD) {
@@ -789,13 +714,8 @@ static int apptainer_start_once(struct container *container, struct shared_memor
 
 	shm->init_tasks += 1;
 
-	/* The first task will pull the image and start the Apptainer instance */
+	/* The first task starts the Apptainer instance */
 	if (shm->init_tasks == 1) {
-		if (!container->reuse_rootfs) {
-			ret = apptainer_container_create();
-			if (ret < 0)
-				goto fail;
-		}
 		shm->pid = apptainer_container_start();
 
 		if (!container->reuse_ns)
@@ -1013,10 +933,6 @@ int slurm_spank_apptainer_task_exit(spank_t sp, int ac, char **av)
 			rv = -1;
 		}
 
-		/* Cleanup temporary SIF if the task running "apptainer pull" was interrupted. */
-		if (context.container.temporary_image && context.container.image_path != NULL)
-			unlink(context.container.image_path);
-
 		if (context.container.temporary_rootfs) {
 			slurm_info("pyxis: stopping apptainer instance: %s", context.container.name);
 
@@ -1061,4 +977,50 @@ int pyxis_slurmstepd_apptainer_exit(spank_t sp, int ac, char **av)
 	memset(&context, 0, sizeof(context));
 
 	return (rv);
+}
+
+int apptainer_container_cleanup(uid_t uid, gid_t gid, uint32_t jobid)
+{
+	/*
+	 * Job-scoped instance cleanup for the slurmd epilog.
+	 * Apptainer instances are stopped per-step in task_exit, so this
+	 * is a no-op unless stale instances survived (belt and suspenders).
+	 */
+	int log_fd = -1;
+	int ret;
+	char jobid_str[32];
+
+	snprintf(jobid_str, sizeof(jobid_str), "pyxis_%u_", jobid);
+
+	/* List instances and stop any matching this job ID */
+	char *argv[] = { "apptainer", "instance", "list", "-j", NULL };
+	FILE *fp = apptainer_exec_output(uid, gid, NULL, argv);
+	if (fp == NULL)
+		return (0); /* Nothing to clean */
+
+	struct apptainer_instance *instances = NULL;
+	int count = 0;
+
+	ret = apptainer_parse_instances(fp, uid, gid, &instances, &count);
+	fclose(fp);
+	if (ret < 0 || count == 0) {
+		free(instances);
+		return (0);
+	}
+
+	for (int i = 0; i < count; i++) {
+		if (strncmp(instances[i].name, jobid_str, strlen(jobid_str)) != 0)
+			continue;
+
+		log_fd = pyxis_memfd_create("apptainer-cleanup", MFD_CLOEXEC);
+		char *stop_argv[] = { "apptainer", "instance", "stop", instances[i].name, NULL };
+		ret = apptainer_exec_wait(uid, gid, log_fd, NULL, stop_argv);
+		if (ret < 0)
+			slurm_info("pyxis: epilog: couldn't stop instance %s", instances[i].name);
+		xclose(log_fd);
+		log_fd = -1;
+	}
+
+	free(instances);
+	return (0);
 }

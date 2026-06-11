@@ -27,10 +27,11 @@ teardown() {
     [[ "$output" =~ "Alpine Linux" ]]
 }
 
-@test "apptainer: launch from docker:// URI" {
+@test "apptainer: docker:// URI rejected with helpful error" {
     skip_unless_backend apptainer
-    run_srun --container-image="$TEST_DOCKER_IMAGE" cat /etc/os-release
-    [[ "$output" =~ "Alpine Linux" ]]
+    run_srun_unchecked --container-image="docker://alpine:latest" true
+    [ "$status" -ne 0 ]
+    [[ "$output" =~ "not found" ]] || [[ "$output" =~ "SIF file" ]]
 }
 
 @test "apptainer: container runs as job user" {
@@ -80,11 +81,11 @@ teardown() {
     [ "$status" -ne 0 ]
 }
 
-@test "apptainer: invalid image URI produces clean error" {
+@test "apptainer: nonexistent SIF path produces clean error" {
     skip_unless_backend apptainer
     run_srun_unchecked --container-image=/nonexistent/fake.sif true
     [ "$status" -ne 0 ]
-    [[ "$output" =~ "error" ]] || [[ "$output" =~ "Error" ]] || [[ "$output" =~ "No such file" ]] || [[ "$output" =~ "not found" ]]
+    [[ "$output" =~ "not found" ]] || [[ "$output" =~ "No such file" ]]
 }
 
 @test "apptainer: --container-workdir sets correct CWD" {

@@ -13,6 +13,14 @@ setup() {
     _sec_tmpdir=""
 }
 
+# Select the correct test image for the active backend
+function test_image() {
+    case "$PYXIS_BACKEND" in
+        apptainer) ensure_test_sif; echo "$TEST_SIF" ;;
+        *)         echo "$TEST_DOCKER_IMAGE" ;;
+    esac
+}
+
 teardown() {
     [ -n "$_sec_tmpdir" ] && rm -rf "$_sec_tmpdir" || true
 }
@@ -20,7 +28,7 @@ teardown() {
 # ── F9: Mount source validation (all backends) ──────────────────────
 
 @test "F9: nonexistent mount source is rejected" {
-    run_srun_unchecked --container-image="$TEST_DOCKER_IMAGE" \
+    run_srun_unchecked --container-image="$(test_image)" \
         --container-mounts=/nonexistent/path/does/not/exist:/mnt true
     [ "$status" -ne 0 ]
     [[ "$output" =~ "does not exist" ]] || [[ "$output" =~ "doesn't exist" ]] || [[ "$output" =~ "no such file or directory" ]]
@@ -29,7 +37,7 @@ teardown() {
 @test "F9: valid mount source works" {
     _sec_tmpdir=$(mktemp -d)
     echo "f9-test" > "${_sec_tmpdir}/f9"
-    run_srun --container-image="$TEST_DOCKER_IMAGE" \
+    run_srun --container-image="$(test_image)" \
         --container-mounts="${_sec_tmpdir}:/mnt" cat /mnt/f9
     [[ "$output" =~ "f9-test" ]]
 }
@@ -38,7 +46,7 @@ teardown() {
     _sec_tmpdir=$(mktemp -d)
     local tmpfile="${_sec_tmpdir}/f9-file"
     echo "f9-file-test" > "$tmpfile"
-    run_srun --container-image="$TEST_DOCKER_IMAGE" \
+    run_srun --container-image="$(test_image)" \
         --container-mounts="${tmpfile}:/mnt/testfile" cat /mnt/testfile
     [[ "$output" =~ "f9-file-test" ]]
 }
@@ -48,7 +56,7 @@ teardown() {
 @test "F1: mount with valid flags (ro)" {
     skip_unless_backend enroot
     _sec_tmpdir=$(mktemp -d)
-    run_srun --container-image="$TEST_DOCKER_IMAGE" \
+    run_srun --container-image="$(test_image)" \
         --container-mounts="${_sec_tmpdir}:/mnt:ro" \
         sh -c 'touch /mnt/test 2>&1 || echo readonly_ok'
     [[ "$output" =~ "readonly_ok" ]]
@@ -68,14 +76,14 @@ teardown() {
 
 @test "F12: container process runs as job UID" {
     expected_uid=$(id -u)
-    run_srun --container-image="$TEST_DOCKER_IMAGE" id -u
+    run_srun --container-image="$(test_image)" id -u
     [ "$status" -eq 0 ]
     [[ "${lines[-1]}" = "$expected_uid" ]]
 }
 
 @test "F12: container process runs as job GID" {
     expected_gid=$(id -g)
-    run_srun --container-image="$TEST_DOCKER_IMAGE" id -g
+    run_srun --container-image="$(test_image)" id -g
     [ "$status" -eq 0 ]
     [[ "${lines[-1]}" = "$expected_gid" ]]
 }
@@ -84,7 +92,7 @@ teardown() {
 
 @test "security: container cannot write to /etc/shadow on host" {
     host_shadow_before=$(md5sum /etc/shadow 2>/dev/null | cut -d' ' -f1)
-    run_srun_unchecked --container-image="$TEST_DOCKER_IMAGE" \
+    run_srun_unchecked --container-image="$(test_image)" \
         sh -c 'echo pwned >> /etc/shadow'
     host_shadow_after=$(md5sum /etc/shadow 2>/dev/null | cut -d' ' -f1)
     [ "$host_shadow_before" = "$host_shadow_after" ]
@@ -92,7 +100,7 @@ teardown() {
 
 @test "security: --container-env passes specified variables" {
     export PYXIS_SECURITY_TEST="secure_value"
-    run_srun --container-image="$TEST_DOCKER_IMAGE" \
+    run_srun --container-image="$(test_image)" \
         --container-env=PYXIS_SECURITY_TEST printenv PYXIS_SECURITY_TEST
     [[ "${lines[-1]}" = "secure_value" ]]
     unset PYXIS_SECURITY_TEST
@@ -118,7 +126,7 @@ teardown() {
     sudo chown root:"$sup_gid" "$testfile"
     sudo chmod 040 "$testfile"
 
-    run_srun --container-image="$TEST_DOCKER_IMAGE" \
+    run_srun --container-image="$(test_image)" \
         --container-mounts="${testfile}:/mnt/group-test:ro" \
         cat /mnt/group-test
     [ "$status" -eq 0 ]
@@ -126,13 +134,13 @@ teardown() {
 }
 
 @test "security: path traversal in mount target rejected" {
-    run_srun_unchecked --container-image="$TEST_DOCKER_IMAGE" \
+    run_srun_unchecked --container-image="$(test_image)" \
         --container-mounts=/tmp:../escape true
     [ "$status" -ne 0 ]
 }
 
 @test "security: --container-mounts path escape via relative source" {
-    run_srun_unchecked --container-image="$TEST_DOCKER_IMAGE" \
+    run_srun_unchecked --container-image="$(test_image)" \
         --container-mounts=../../etc/shadow:/mnt/shadow true
     [ "$status" -ne 0 ]
 }
@@ -141,6 +149,6 @@ teardown() {
 
 @test "F5: apptainer container launch and cleanup" {
     skip_unless_backend apptainer
-    run_srun --container-image="$TEST_DOCKER_IMAGE" true
+    run_srun --container-image="$(test_image)" true
     [ "$status" -eq 0 ]
 }

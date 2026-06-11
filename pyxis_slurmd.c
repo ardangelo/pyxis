@@ -220,8 +220,10 @@ int slurm_spank_job_epilog(spank_t sp, int ac, char **av)
 		ret = enroot_container_cleanup(uid, gid, jobid);
 		break;
 	case BACKEND_APPTAINER:
+		ret = apptainer_container_cleanup(uid, gid, jobid);
+		break;
 	case BACKEND_PODMAN:
-		slurm_error("pyxis: epilog: backend not yet supported");
+		slurm_error("pyxis: epilog: podman backend not yet supported");
 		return (-1);
 	}
 	if (ret < 0) {
