@@ -85,6 +85,15 @@ pid_t apptainer_exec(uid_t uid, gid_t gid, int log_fd,
 			close(oom_score_fd);
 		}
 
+		if (close_extra_fds() < 0)
+			_exit(EXIT_FAILURE);
+
+		/*
+		 * setgroups() is intentionally omitted here. Apptainer manages
+		 * supplementary groups internally via its --fakeroot and
+		 * user-namespace logic, so propagating the host supplementary
+		 * GIDs would be incorrect.
+		 */
 		ret = setregid(gid, gid);
 		if (ret < 0)
 			_exit(EXIT_FAILURE);
@@ -275,7 +284,7 @@ static int parse_instance_json(const char *buf, size_t len,
 		/* Find "pid" key near this instance entry */
 		pid_t pid = 0;
 		const char *pid_key = NULL;
-		for (const char *p = pos; p + 5 < end; p++) {
+		for (const char *p = pos; p + 10 <= end; p++) {
 			if (memcmp(p, "\"pid\"", 5) == 0) {
 				pid_key = p;
 				break;

@@ -31,7 +31,7 @@ teardown() {
     run_srun_unchecked --container-image="$(test_image)" \
         --container-mounts=/nonexistent/path/does/not/exist:/mnt true
     [ "$status" -ne 0 ]
-    [[ "$output" =~ "does not exist" ]] || [[ "$output" =~ "doesn't exist" ]] || [[ "$output" =~ "no such file or directory" ]]
+    [[ "$output" =~ "does not exist" ]] || [[ "$output" =~ "doesn't exist" ]] || [[ "$output" =~ "no such file or directory" ]] || [[ "$output" =~ "source path does not exist" ]]
 }
 
 @test "F9: valid mount source works" {

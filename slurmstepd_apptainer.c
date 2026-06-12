@@ -99,6 +99,9 @@ int pyxis_slurmstepd_apptainer_post_opt(spank_t sp, int ac, char **av)
 {
 	int ret;
 
+	/* Check environment variables for default values after command-line processing */
+	pyxis_args_check_environment_variables(sp);
+
 	if (!pyxis_args_enabled())
 		return (0);
 
@@ -307,6 +310,11 @@ static int spank_import_container_env(spank_t sp, pid_t pid)
 		value = proc_environ + i;
 		key = strsep(&value, "=");
 
+		if (value == NULL) {
+			i += strlen(key) + 1;
+			continue;
+		}
+
 		overwrite = 1;
 		if (array_contains(context.args->env_vars, context.args->env_vars_len, key))
 			overwrite = 0;
@@ -497,6 +505,11 @@ static int apptainer_build_instance_argv(char ***argv_out, int *argc_out)
 	return (0);
 
 fail:
+	/*
+	 * Some argv elements (from strdup/xasprintf) are leaked here.
+	 * This is acceptable because slurmstepd is short-lived and will
+	 * exit shortly after a failure, reclaiming all process memory.
+	 */
 	free(argv);
 	return (-1);
 }
