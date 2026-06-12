@@ -476,7 +476,7 @@ int spank_ensure_path_has_bin(spank_t sp)
 	if (strstr(path, ":/bin") != NULL || strncmp(path, "/bin", 4) == 0)
 		return (0);
 
-	if (asprintf(&new_path, "%s:/bin:/sbin", path) < 0)
+	if (xasprintf(&new_path, "%s:/bin:/sbin", path) < 0)
 		return (-1);
 
 	rc = spank_setenv(sp, "PATH", new_path, 1);

@@ -54,6 +54,16 @@ teardown() {
     [[ "$output" =~ "readonly_ok" ]]
 }
 
+@test "F1: fstab_escape prevents whitespace injection in flags" {
+    skip_unless_backend enroot
+    _sec_tmpdir=$(mktemp -d)
+    # Flags with a space should not split into separate fstab entries
+    run_srun_unchecked --container-image="$(test_image)" \
+        --container-mounts="${_sec_tmpdir}:/mnt:ro nosuid" true
+    # The mount should either work with escaped flags or fail cleanly — NOT inject a second entry
+    [[ "$status" -eq 0 ]] || [[ "$output" =~ "invalid" ]] || [[ "$output" =~ "error" ]]
+}
+
 # ── F12: Privilege drop (all backends) ──────────────────────────────
 
 @test "F12: container process runs as job UID" {

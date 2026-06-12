@@ -782,6 +782,9 @@ static int enroot_create_start_config(char (*path)[PATH_MAX])
 	if (fd < 0)
 		goto fail;
 
+	if (fchmod(fd, 0600) < 0)
+		goto fail;
+
 	f = fdopen(fd, "a+");
 	if (f == NULL)
 		goto fail;
@@ -803,7 +806,7 @@ static int enroot_create_start_config(char (*path)[PATH_MAX])
 				free(esc_flags);
 				goto fail;
 			}
-			ret = fprintf(f, "\techo \"%s %s %s\"\n", esc_src, esc_dst, esc_flags);
+			ret = fprintf(f, "\techo '%s %s %s'\n", esc_src, esc_dst, esc_flags);
 			free(esc_src);
 			free(esc_dst);
 			free(esc_flags);
@@ -1238,7 +1241,7 @@ int slurm_spank_enroot_task_init(spank_t sp, int ac, char **av)
 		goto fail;
 	}
 
-	/* Ensure /bin and /sbin are in PATH for containers that lack /usr/bin symlinks (e.g. Alpine) */
+	/* Ensure /bin and /sbin are in PATH for containers that don't have /bin in their PATH */
 
 	if (pytorch_setup_needed(sp)) {
 		ret = pytorch_setup(sp);
