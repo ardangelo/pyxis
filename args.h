@@ -5,10 +5,13 @@
 #ifndef ARGS_H_
 #define ARGS_H_
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 
 #include <slurm/spank.h>
+
+#define SPANK_PYXIS_MOUNTS_MAX (PATH_MAX * 8)
 
 struct mount_entry {
 	char *source;

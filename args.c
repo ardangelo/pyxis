@@ -190,6 +190,29 @@ void pyxis_args_check_environment_variables(spank_t sp)
 	if (env_val != NULL && pyxis_args.mounts_len == 0)
 		spank_option_mount(0, env_val, 0);
 
+	if (spank_context() == S_CTX_REMOTE) {
+		char mounts_buf[SPANK_PYXIS_MOUNTS_MAX];
+
+		env_val = get_env_var(sp, "SPANK_PYXIS_MOUNTS", mounts_buf, sizeof(mounts_buf));
+		if (env_val != NULL) {
+			remove_all_mounts();
+			if (spank_option_mount(0, env_val, 0) < 0) {
+				remove_all_mounts();
+				slurm_error("pyxis: failed to reconstruct SPANK_PYXIS_MOUNTS");
+			}
+		} else {
+			char probe;
+			spank_err_t rc;
+
+			rc = spank_getenv(sp, "SPANK_PYXIS_MOUNTS", &probe, sizeof(probe));
+			if (rc == ESPANK_NOSPACE) {
+				remove_all_mounts();
+				slurm_error("pyxis: SPANK_PYXIS_MOUNTS exceeds the %d-byte carrier limit",
+					    SPANK_PYXIS_MOUNTS_MAX - 1);
+			}
+		}
+	}
+
 	env_val = get_env_var(sp, "PYXIS_CONTAINER_WORKDIR", buf, sizeof(buf));
 	if (env_val != NULL && pyxis_args.workdir == NULL)
 		spank_option_workdir(0, env_val, 0);

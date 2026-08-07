@@ -13,7 +13,8 @@ function logf() {
 
 # Detect active backend from plugin config
 if [ -z "${PYXIS_BACKEND:-}" ]; then
-    PYXIS_BACKEND=$(grep -oP 'backend=\K\w+' /usr/local/share/pyxis/pyxis.conf 2>/dev/null || echo enroot)
+    detected_backend=$(grep -h -oP 'backend=\K\w+' /usr/local/share/pyxis/pyxis.conf /etc/slurm/plugstack.conf /etc/slurm/plugstack.conf.d/*.conf 2>/dev/null | head -n 1)
+    PYXIS_BACKEND=${detected_backend:-enroot}
 fi
 export PYXIS_BACKEND
 

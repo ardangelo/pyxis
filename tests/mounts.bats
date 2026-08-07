@@ -22,6 +22,23 @@ load ./common
     run_srun --container-mounts=./:/test-mnt,/dev/null:/null,/home:/host/home --container-image=ubuntu:18.04 sh -c 'findmnt /test-mnt && findmnt /null && findmnt /host/home'
 }
 
+@test "--container-mounts repeated options" {
+    run_srun --container-mounts=./:/first --container-mounts=/dev/null:/second --container-image=ubuntu:18.04 sh -c 'findmnt /first && findmnt /second'
+}
+
+@test "--container-mounts repeated options preserve flags" {
+    run_srun --container-mounts=/tmp:/mnt:ro+rprivate --container-mounts=/dev/null:/null --container-image=ubuntu:18.04 sh -c 'findmnt -n -o PROPAGATION /mnt && ! touch /mnt/forbidden'
+    grep -q 'private' <<< "${output}"
+}
+
+@test "--container-mounts repeated tmpfs and umount" {
+    run_srun --container-mount-home --container-remap-root --container-mounts=tmpfs:/mytmpfs --container-mounts=umount:/root --container-image=ubuntu:20.04 sh -c '[ "$(findmnt -n -o fstype /mytmpfs)" = tmpfs ] && ! findmnt /root'
+}
+
+@test "--container-mounts single option clears stale carrier" {
+    SPANK_PYXIS_MOUNTS=/dev/null:/stale run_srun --container-mounts=/tmp:/inner --container-image=ubuntu:18.04 sh -c 'findmnt /inner && ! findmnt /stale'
+}
+
 @test "--container-mounts /etc/shadow" {
     if [ "$(id -u)" -eq 0 ]; then
 	skip "test requires non-root"
