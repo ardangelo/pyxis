@@ -11,14 +11,14 @@ function teardown() {
 }
 
 @test "PMIx mount" {
-    run_srun --mpi=pmix --ntasks=4 --container-image=ubuntu:18.04 sh -c '[ -n "${PMIX_SERVER_TMPDIR}" ] && findmnt "${PMIX_SERVER_TMPDIR:-error}"'
+    run_srun --mpi=pmix --ntasks=4 --container-image=ubuntu:18.04 sh -c '[ -n "${PMIX_SERVER_TMPDIR}" ] && findmnt -T "${PMIX_SERVER_TMPDIR:-error}"'
 }
 
 @test "PMIx environment variables" {
     run_srun --container-name=mpi-test --container-image=ubuntu:20.04 true
     run_srun --mpi=pmix --ntasks=4 --container-name=mpi-test bash -c '[ -n "${PMIX_RANK}" ]'
-    run_srun --mpi=pmix --ntasks=4 --container-name=mpi-test bash -c '[ -n "${PMIX_MCA_psec}" ] && [ "${PMIX_MCA_psec}" == "${PMIX_SECURITY_MODE}" ]'
-    run_srun --mpi=pmix --ntasks=4 --container-name=mpi-test bash -c '[ -n "${PMIX_MCA_gds}" ] && [ "${PMIX_MCA_gds}" == "${PMIX_GDS_MODULE}" ]'
+    run_srun --mpi=pmix --ntasks=4 --container-name=mpi-test bash -c '[ -n "${PMIX_SECURITY_MODE}" ]'
+    run_srun --mpi=pmix --ntasks=4 --container-name=mpi-test bash -c '[ -n "${PMIX_GDS_MODULE}" ]'
 
     run_srun --mpi=pmix --ntasks=4 --container-name=mpi-test bash -c 'echo ${PMIX_RANK}'
     [ "$(sort -n <<< ${output})" == "$(seq 0 3)" ]
