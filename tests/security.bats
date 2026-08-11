@@ -99,10 +99,30 @@ teardown() {
 }
 
 @test "security: supplementary GIDs correctly propagated" {
-    expected_groups=$(id -G)
-    run_srun --container-image="$TEST_DOCKER_IMAGE" id -G
+    # Verify supplementary group file access works inside the container.
+    # Enroot may display supplementary groups as the overflow GID inside its
+    # user namespace, while kernel permission checks still use the host GIDs.
+    _sec_tmpdir=$(mktemp -d)
+    local testfile="${_sec_tmpdir}/group-test"
+    echo "group-access-ok" > "$testfile"
+
+    # Find a supplementary group distinct from the primary GID.
+    local primary_gid=$(id -g)
+    local sup_gid=""
+    for gid in $(srun -N1 --oversubscribe --nodelist=$(hostname -s) id -G); do
+        [ "$gid" != "$primary_gid" ] && { sup_gid=$gid; break; }
+    done
+    [ -n "$sup_gid" ] || skip "user has no supplementary groups"
+
+    # Force the kernel to use group permissions rather than owner permissions.
+    sudo chown root:"$sup_gid" "$testfile"
+    sudo chmod 040 "$testfile"
+
+    run_srun --container-image="$TEST_DOCKER_IMAGE" \
+        --container-mounts="${testfile}:/mnt/group-test:ro" \
+        cat /mnt/group-test
     [ "$status" -eq 0 ]
-    [[ "${lines[-1]}" = "$expected_groups" ]]
+    [[ "$output" =~ "group-access-ok" ]]
 }
 
 @test "security: path traversal in mount target rejected" {
