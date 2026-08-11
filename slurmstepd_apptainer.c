@@ -645,6 +645,7 @@ int slurm_spank_apptainer_user_init(spank_t sp, int ac, char **av)
 
 		if (pid > 0) {
 			slurm_info("pyxis: reusing existing apptainer instance namespaces");
+			context.shm->pid = pid;
 			context.shm->ns_pid = pid;
 			context.container.reuse_ns = true;
 			context.container.reuse_rootfs = true;
@@ -727,12 +728,12 @@ static int apptainer_start_once(struct container *container, struct shared_memor
 
 	shm->init_tasks += 1;
 
-	/* The first task starts the Apptainer instance */
+	/* The first task starts the Apptainer instance unless one is already running. */
 	if (shm->init_tasks == 1) {
-		shm->pid = apptainer_container_start();
-
-		if (!container->reuse_ns)
+		if (!container->reuse_ns) {
+			shm->pid = apptainer_container_start();
 			shm->ns_pid = shm->pid;
+		}
 	}
 
 	if (shm->pid < 0 || shm->ns_pid < 0)
@@ -967,6 +968,7 @@ int pyxis_slurmstepd_apptainer_exit(spank_t sp, int ac, char **av)
 	free(context.container.name);
 	free(context.container.image_path);
 	free(context.container.save_path);
+	free(context.job.gids);
 
 	if (context.job.environ != NULL) {
 		for (int i = 0; context.job.environ[i] != NULL; ++i)

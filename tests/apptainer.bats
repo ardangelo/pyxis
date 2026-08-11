@@ -65,6 +65,14 @@ teardown() {
         --container-name=apptainer-test true
 }
 
+@test "apptainer: attach to pre-existing named instance" {
+    skip_unless_backend apptainer
+    run srun apptainer instance start --bind /proc:/proc \
+        "$TEST_SIF" pyxis_apptainer-test
+    [ "$status" -eq 0 ]
+    run_srun --container-name=apptainer-test true
+}
+
 @test "apptainer: instance cleanup on job exit" {
     skip_unless_backend apptainer
     run_srun --container-image="$TEST_SIF" true
