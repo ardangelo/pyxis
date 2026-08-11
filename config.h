@@ -30,6 +30,7 @@ struct plugin_config {
 	char importer_path[PATH_MAX];
 	bool use_squashfuse;
 	enum pyxis_backend backend;
+	char backend_args_script[PATH_MAX];
 };
 
 int pyxis_config_parse(struct plugin_config *config, int ac, char **av);

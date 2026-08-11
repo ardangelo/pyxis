@@ -42,6 +42,7 @@ int pyxis_config_parse(struct plugin_config *config, int ac, char **av)
 	config->importer_path[0] = '\0';
 	config->use_squashfuse = false;
 	config->backend = BACKEND_ENROOT;
+	config->backend_args_script[0] = '\0';
 
 	for (int i = 0; i < ac; ++i) {
 		if (strncmp("runtime_path=", av[i], 13) == 0) {
@@ -110,6 +111,13 @@ int pyxis_config_parse(struct plugin_config *config, int ac, char **av)
 				config->backend = BACKEND_PODMAN;
 			else {
 				slurm_error("pyxis: backend: invalid value: %s (expected enroot, apptainer, or podman)", optarg);
+				return (-1);
+			}
+		} else if (strncmp("backend_args_script=", av[i], 20) == 0) {
+			optarg = av[i] + 20;
+			ret = snprintf(config->backend_args_script, sizeof(config->backend_args_script), "%s", optarg);
+			if (ret < 0 || (size_t)ret >= sizeof(config->backend_args_script)) {
+				slurm_error("pyxis: backend_args_script: path too long: %s", optarg);
 				return (-1);
 			}
 		} else {

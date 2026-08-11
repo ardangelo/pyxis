@@ -77,6 +77,18 @@ Additional options for Podman/Apptainer backends:
 
 The `backend=` option can be combined with other plugstack options such as `runtime_path=`, `container_scope=`, and `execute_entrypoint=`.
 
+#### Backend Args Script
+
+The `backend_args_script=` plugstack option specifies a script that is executed at container launch to generate additional runtime arguments, such as hardware device passthrough flags. Each non-empty output line becomes one CLI argument passed to the container runtime.
+
+```
+required /usr/local/lib/slurm/spank_pyxis.so backend=podman backend_args_script=/etc/pyxis/podman-args.sh
+```
+
+Default scripts are installed to `/etc/pyxis/<backend>-args.sh` without replacing an existing site-managed script.
+
+The script must be a regular file, not a symlink, owned by root, and not group- or world-writable. It runs through `/bin/bash` with a ten-second timeout. Output is accepted only when every line is at most 4096 bytes, there are at most 64 non-empty lines, and the script exits successfully. Invalid or unavailable script output is ignored without preventing the container from launching.
+
 #### Podman: NFS Home Directories
 
 When user home directories are on a network filesystem (NFS, Lustre), rootless Podman's

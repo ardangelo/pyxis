@@ -12,10 +12,13 @@
  */
 
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -493,4 +496,190 @@ int spank_ensure_path_has_bin(spank_t sp)
 	free(new_path);
 
 	return (rc == ESPANK_SUCCESS ? 0 : -1);
+}
+
+#define BACKEND_ARGS_MAX_LINES 64
+#define BACKEND_ARG_MAX_LEN 4096
+
+const char *default_backend_args_script(enum pyxis_backend backend)
+{
+	switch (backend) {
+	case BACKEND_APPTAINER:
+		return "/etc/pyxis/apptainer-args.sh";
+	case BACKEND_PODMAN:
+		return "/etc/pyxis/podman-args.sh";
+	default:
+		return NULL;
+	}
+}
+
+static void free_backend_args(char **args, size_t args_len)
+{
+	for (size_t i = 0; i < args_len; i++)
+		free(args[i]);
+	free(args);
+}
+
+int run_backend_args_script(const char *script_path, char ***out_args, size_t *out_len)
+{
+	struct stat st;
+	int pipefd[2] = { -1, -1 };
+	pid_t pid;
+	FILE *fp = NULL;
+	char **args = NULL;
+	size_t args_len = 0;
+	size_t args_cap = 0;
+	char line[BACKEND_ARG_MAX_LEN + 2];
+	int status;
+	bool rejected = false;
+
+	*out_args = NULL;
+	*out_len = 0;
+
+	if (script_path == NULL || script_path[0] == '\0')
+		return (-1);
+
+	if (lstat(script_path, &st) != 0) {
+		if (errno == ENOENT)
+			slurm_verbose("pyxis: backend args script not found: %s", script_path);
+		else
+			slurm_error("pyxis: cannot stat backend args script %s: %s", script_path, strerror(errno));
+		return (-1);
+	}
+
+	if (!S_ISREG(st.st_mode)) {
+		slurm_error("pyxis: backend args script is not a regular file: %s", script_path);
+		return (-1);
+	}
+
+	if (st.st_uid != 0) {
+		slurm_error("pyxis: backend args script not owned by root: %s (uid=%d)", script_path, st.st_uid);
+		return (-1);
+	}
+
+	if (st.st_mode & (S_IWGRP | S_IWOTH)) {
+		slurm_error("pyxis: backend args script is group/world-writable: %s", script_path);
+		return (-1);
+	}
+
+	if (pipe(pipefd) < 0) {
+		slurm_error("pyxis: pipe() failed: %s", strerror(errno));
+		return (-1);
+	}
+
+	pid = fork();
+	if (pid < 0) {
+		slurm_error("pyxis: fork() failed: %s", strerror(errno));
+		xclose(pipefd[0]);
+		xclose(pipefd[1]);
+		return (-1);
+	}
+
+	if (pid == 0) {
+		xclose(pipefd[0]);
+		if (dup2(pipefd[1], STDOUT_FILENO) < 0)
+			_exit(127);
+		xclose(pipefd[1]);
+
+		close_extra_fds();
+
+		int devnull = open("/dev/null", O_WRONLY);
+		if (devnull >= 0) {
+			dup2(devnull, STDERR_FILENO);
+			close(devnull);
+		}
+
+		alarm(10);
+		execl("/bin/bash", "bash", script_path, (char *)NULL);
+		_exit(127);
+	}
+
+	xclose(pipefd[1]);
+	pipefd[1] = -1;
+
+	fp = fdopen(pipefd[0], "r");
+	if (fp == NULL) {
+		slurm_error("pyxis: fdopen() failed: %s", strerror(errno));
+		xclose(pipefd[0]);
+		pipefd[0] = -1;
+		rejected = true;
+		goto wait_child;
+	}
+	pipefd[0] = -1;
+
+	while (fgets(line, sizeof(line), fp) != NULL) {
+		size_t len = strlen(line);
+		bool has_newline = len > 0 && line[len - 1] == '\n';
+
+		if (has_newline)
+			line[--len] = '\0';
+
+		if (len > BACKEND_ARG_MAX_LEN) {
+			if (!rejected)
+				slurm_error("pyxis: backend args script line exceeds %d bytes", BACKEND_ARG_MAX_LEN);
+			rejected = true;
+			if (!has_newline) {
+				int ch;
+				while ((ch = fgetc(fp)) != '\n' && ch != EOF)
+					;
+			}
+			continue;
+		}
+
+		if (line[0] == '\0' || rejected)
+			continue;
+
+		if (args_len >= BACKEND_ARGS_MAX_LINES) {
+			slurm_error("pyxis: backend args script produced too many lines (max %d)", BACKEND_ARGS_MAX_LINES);
+			rejected = true;
+			continue;
+		}
+
+		if (args_len >= args_cap) {
+			size_t new_cap = args_cap ? args_cap * 2 : 16;
+			char **tmp = realloc(args, new_cap * sizeof(char *));
+			if (tmp == NULL) {
+				rejected = true;
+				continue;
+			}
+			args = tmp;
+			args_cap = new_cap;
+		}
+
+		args[args_len] = strdup(line);
+		if (args[args_len] == NULL) {
+			rejected = true;
+			continue;
+		}
+		args_len++;
+	}
+
+	if (ferror(fp)) {
+		slurm_error("pyxis: couldn't read backend args script output: %s", strerror(errno));
+		rejected = true;
+	}
+
+wait_child:
+	if (fp != NULL)
+		fclose(fp);
+	else if (pipefd[0] >= 0)
+		xclose(pipefd[0]);
+
+	status = child_wait_for_pid(pid);
+	if (status < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+		slurm_info("pyxis: backend args script %s did not complete successfully (non-fatal)", script_path);
+		rejected = true;
+	}
+
+	if (rejected) {
+		free_backend_args(args, args_len);
+		return (-1);
+	}
+
+	*out_args = args;
+	*out_len = args_len;
+	for (size_t i = 0; i < args_len; i++)
+		slurm_verbose("pyxis: backend args script: %s", args[i]);
+
+	return (0);
 }

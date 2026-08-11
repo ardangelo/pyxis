@@ -1,3 +1,4 @@
+# Copyright (c) 2019-2026, NVIDIA CORPORATION. All rights reserved.
 # SPDX-FileCopyrightText: Copyright Hewlett Packard Enterprise Development LP
 # SPDX-License-Identifier: Apache-2.0
 prefix      ?= /usr/local
@@ -38,6 +39,9 @@ install: all
 	install -m 644 $(PLUGIN) $(PLUGINDIR)
 	install -d -m 755 $(CONFDIR)
 	echo 'required $(libdir)/slurm/$(PLUGIN)' | install -m 644 /dev/stdin $(CONFDIR)/$(CONF)
+	install -d -m 755 $(DESTDIR)/etc/pyxis
+	test -f $(DESTDIR)/etc/pyxis/apptainer-args.sh || install -m 755 etc/apptainer-args.sh $(DESTDIR)/etc/pyxis/apptainer-args.sh
+	test -f $(DESTDIR)/etc/pyxis/podman-args.sh || install -m 755 etc/podman-args.sh $(DESTDIR)/etc/pyxis/podman-args.sh
 
 uninstall:
 	$(RM) $(PLUGINDIR)/$(PLUGIN)

@@ -449,9 +449,21 @@ static int apptainer_build_instance_argv(char ***argv_out, int *argc_out)
 	ADD_ARG("--bind");
 	ADD_ARG("/proc:/proc");
 
-	/* Apptainer does not need HW passthrough: host devtmpfs is
-	 * propagated via shared mount propagation without MNT_NODEV.
-	 * --container-no-hw is accepted for API consistency but is a no-op. */
+	/* Apptainer receives device access through its propagated host devtmpfs,
+	 * but the args script can still inject additional runtime flags. */
+	if (context.args->no_hw != 1) {
+		const char *script = context.config.backend_args_script[0]
+			? context.config.backend_args_script
+			: default_backend_args_script(BACKEND_APPTAINER);
+		char **backend_args = NULL;
+		size_t backend_args_len = 0;
+
+		if (run_backend_args_script(script, &backend_args, &backend_args_len) == 0) {
+			for (size_t i = 0; i < backend_args_len; i++)
+				ADD_ARG(backend_args[i]);
+			free(backend_args);
+		}
+	}
 
 	/* Extra per-job runtime args from --container-run-args */
 	for (size_t i = 0; i < context.args->run_args_len; i++)

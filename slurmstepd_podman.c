@@ -8,7 +8,6 @@
  */
 
 #include <linux/limits.h>
-#include <glob.h>
 
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -623,35 +622,19 @@ static int podman_build_run_argv(char ***argv_out, int *argc_out)
 	ADD_ARG("-v");
 	ADD_ARG("/dev/shm:/dev/shm");
 
-	/* HPC hardware device passthrough (inline defaults) */
+	/* Additional runtime arguments, including hardware device passthrough. */
 	if (context.args->no_hw != 1) {
-		/* NVIDIA GPU */
-		if (access("/dev/nvidia0", F_OK) == 0)
-			ADD_ARG("--gpus=all");
+		const char *script = context.config.backend_args_script[0]
+			? context.config.backend_args_script
+			: default_backend_args_script(BACKEND_PODMAN);
+		char **backend_args = NULL;
+		size_t backend_args_len = 0;
 
-		/* AMD ROCm GPU */
-		if (access("/dev/kfd", F_OK) == 0) {
-			ADD_ARG("--device=/dev/kfd");
-			ADD_ARG("--device=/dev/dri");
+		if (run_backend_args_script(script, &backend_args, &backend_args_len) == 0) {
+			for (size_t i = 0; i < backend_args_len; i++)
+				ADD_ALLOC_ARG(backend_args[i]);
+			free(backend_args);
 		}
-
-		/* CXI (Slingshot) network devices */
-		{
-			glob_t cxi_glob;
-			if (glob("/dev/cxi*", 0, NULL, &cxi_glob) == 0) {
-				for (size_t i = 0; i < cxi_glob.gl_pathc; i++) {
-					char *dev_arg = NULL;
-					xasprintf(&dev_arg, "--device=%s", cxi_glob.gl_pathv[i]);
-					if (dev_arg)
-						ADD_ALLOC_ARG(dev_arg);
-				}
-				globfree(&cxi_glob);
-			}
-		}
-
-		/* XPMEM for cross-process memory access */
-		if (access("/dev/xpmem", F_OK) == 0)
-			ADD_ARG("--device=/dev/xpmem");
 	}
 
 	/* Extra per-job runtime args from --container-run-args */
