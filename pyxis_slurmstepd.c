@@ -44,8 +44,7 @@ int pyxis_slurmstepd_init(spank_t sp, int ac, char **av)
 	case BACKEND_APPTAINER:
 		return pyxis_slurmstepd_apptainer_init(sp, ac, av);
 	case BACKEND_PODMAN:
-		slurm_error("pyxis: podman backend not yet supported");
-		return (-1);
+		return pyxis_slurmstepd_podman_init(sp, ac, av);
 	}
 
 	return (-1);
@@ -59,8 +58,7 @@ int pyxis_slurmstepd_post_opt(spank_t sp, int ac, char **av)
 	case BACKEND_APPTAINER:
 		return pyxis_slurmstepd_apptainer_post_opt(sp, ac, av);
 	case BACKEND_PODMAN:
-		slurm_error("pyxis: podman backend not yet supported");
-		return (-1);
+		return pyxis_slurmstepd_podman_post_opt(sp, ac, av);
 	}
 
 	return (-1);
@@ -74,8 +72,7 @@ int slurm_spank_user_init(spank_t sp, int ac, char **av)
 	case BACKEND_APPTAINER:
 		return slurm_spank_apptainer_user_init(sp, ac, av);
 	case BACKEND_PODMAN:
-		slurm_error("pyxis: podman backend not yet supported");
-		return (-1);
+		return slurm_spank_podman_user_init(sp, ac, av);
 	}
 
 	return (-1);
@@ -87,11 +84,9 @@ int slurm_spank_task_init_privileged(spank_t sp, int ac, char **av)
 	case BACKEND_APPTAINER:
 		return slurm_spank_apptainer_task_init_privileged(sp, ac, av);
 	default:
-		/* Enroot does namespace joins in task_init */
+		/* Enroot and Podman do namespace joins in task_init */
 		return (0);
 	}
-
-	return (0);
 }
 
 int slurm_spank_task_init(spank_t sp, int ac, char **av)
@@ -102,8 +97,7 @@ int slurm_spank_task_init(spank_t sp, int ac, char **av)
 	case BACKEND_APPTAINER:
 		return slurm_spank_apptainer_task_init(sp, ac, av);
 	case BACKEND_PODMAN:
-		slurm_error("pyxis: podman backend not yet supported");
-		return (-1);
+		return slurm_spank_podman_task_init(sp, ac, av);
 	}
 
 	return (-1);
@@ -117,8 +111,7 @@ int slurm_spank_task_exit(spank_t sp, int ac, char **av)
 	case BACKEND_APPTAINER:
 		return slurm_spank_apptainer_task_exit(sp, ac, av);
 	case BACKEND_PODMAN:
-		slurm_error("pyxis: podman backend not yet supported");
-		return (-1);
+		return slurm_spank_podman_task_exit(sp, ac, av);
 	}
 
 	return (-1);
@@ -132,8 +125,7 @@ int pyxis_slurmstepd_exit(spank_t sp, int ac, char **av)
 	case BACKEND_APPTAINER:
 		return pyxis_slurmstepd_apptainer_exit(sp, ac, av);
 	case BACKEND_PODMAN:
-		slurm_error("pyxis: podman backend not yet supported");
-		return (-1);
+		return pyxis_slurmstepd_podman_exit(sp, ac, av);
 	}
 
 	return (-1);
@@ -285,7 +277,6 @@ struct shared_memory *shm_init(void)
 	shm->completed_tasks = 0;
 	shm->pid = -1;
 	shm->ns_pid = -1;
-	pthread_mutexattr_destroy(&mutex_attr);
 
 	return shm;
 

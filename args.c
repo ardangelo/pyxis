@@ -30,6 +30,9 @@ static struct plugin_args pyxis_args = {
 	.unshare_uts = -1,
 	.env_vars = NULL,
 	.env_vars_len = 0,
+	.run_args = NULL,
+	.run_args_len = 0,
+	.no_hw = -1,
 };
 
 static int spank_option_image(int val, const char *optarg, int remote);
@@ -44,6 +47,8 @@ static int spank_option_container_entrypoint_log(int val, const char *optarg, in
 static int spank_option_container_writable(int val, const char *optarg, int remote);
 static int spank_option_container_unshare(int val, const char *optarg, int remote);
 static int spank_option_container_env(int val, const char *optarg, int remote);
+static int spank_option_container_run_args(int val, const char *optarg, int remote);
+static int spank_option_container_no_hw(int val, const char *optarg, int remote);
 
 struct spank_option spank_opts[] =
 {
@@ -160,6 +165,19 @@ struct spank_option spank_opts[] =
 		"Supported: net, ipc, uts.",
 		1, 1, spank_option_container_unshare
 	},
+	{
+		"container-run-args",
+		"ARG",
+		"[pyxis] additional argument to pass to the container runtime (apptainer/podman). "
+		"Can be specified multiple times. Ignored for enroot backend.",
+		1, 0, spank_option_container_run_args
+	},
+	{
+		"container-no-hw",
+		NULL,
+		"[pyxis] disable automatic hardware device passthrough (GPU, network, etc.)",
+		0, 1, spank_option_container_no_hw
+	},
 	SPANK_OPTIONS_TABLE_END
 };
 
@@ -274,6 +292,27 @@ void pyxis_args_check_environment_variables(spank_t sp)
 	env_val = get_env_var(sp, "PYXIS_CONTAINER_UNSHARE", buf, sizeof(buf));
 	if (env_val != NULL && pyxis_args.unshare_net == -1 && pyxis_args.unshare_ipc == -1 && pyxis_args.unshare_uts == -1)
 		spank_option_container_unshare(1, env_val, 0);
+
+	env_val = get_env_var(sp, "PYXIS_CONTAINER_RUN_ARGS", buf, sizeof(buf));
+	if (env_val != NULL && pyxis_args.run_args_len == 0) {
+		/* Comma-separated list of extra args */
+		char *dup = strdup(env_val);
+		if (dup != NULL) {
+			char *args = dup, *arg;
+			while ((arg = strsep(&args, ",")) != NULL) {
+				if (*arg != '\0')
+					spank_option_container_run_args(0, arg, 0);
+			}
+			free(dup);
+		}
+	}
+
+	env_val = get_env_var(sp, "PYXIS_CONTAINER_NO_HW", buf, sizeof(buf));
+	if (env_val != NULL && pyxis_args.no_hw == -1) {
+		ret = parse_bool(env_val);
+		if (ret >= 0)
+			spank_option_container_no_hw(ret, NULL, 0);
+	}
 }
 
 static int spank_option_image(int val, const char *optarg, int remote)
@@ -536,6 +575,12 @@ static int spank_option_container_name(int val, const char *optarg, int remote)
 		goto fail;
 	}
 
+	/* Reject regex metacharacters that could alter podman filter matching */
+	if (strpbrk(name, "()*+|{}") != NULL) {
+		slurm_error("pyxis: --container-name: name contains invalid characters (regex metacharacters)");
+		goto fail;
+	}
+
 	if (flags == NULL || flags[0] == '\0')
 		flags = "auto";
 
@@ -731,6 +776,41 @@ fail:
 	return (rv);
 }
 
+static int spank_option_container_run_args(int val, const char *optarg, int remote)
+{
+	char *arg_dup = NULL;
+	char **p = NULL;
+
+	if (optarg == NULL || *optarg == '\0') {
+		slurm_error("pyxis: --container-run-args: argument required");
+		return (-1);
+	}
+
+	arg_dup = strdup(optarg);
+	if (arg_dup == NULL) {
+		slurm_error("pyxis: could not allocate memory");
+		return (-1);
+	}
+
+	p = realloc(pyxis_args.run_args, sizeof(char *) * (pyxis_args.run_args_len + 1));
+	if (p == NULL) {
+		free(arg_dup);
+		slurm_error("pyxis: could not allocate memory");
+		return (-1);
+	}
+	pyxis_args.run_args = p;
+	pyxis_args.run_args[pyxis_args.run_args_len] = arg_dup;
+	pyxis_args.run_args_len += 1;
+
+	return (0);
+}
+
+static int spank_option_container_no_hw(int val, const char *optarg, int remote)
+{
+	pyxis_args.no_hw = val;
+	return (0);
+}
+
 struct plugin_args *pyxis_args_register(spank_t sp)
 {
 	spank_err_t rc;
@@ -767,6 +847,10 @@ bool pyxis_args_enabled(void)
 			slurm_error("pyxis: ignoring --container-readonly because neither --container-image nor --container-name is set");
 		if (pyxis_args.writable == 1)
 			slurm_error("pyxis: ignoring --container-writable because neither --container-image nor --container-name is set");
+		if (pyxis_args.no_hw == 1)
+			slurm_error("pyxis: ignoring --container-no-hw because neither --container-image nor --container-name is set");
+		if (pyxis_args.run_args_len > 0)
+			slurm_error("pyxis: ignoring --container-run-args because neither --container-image nor --container-name is set");
 		return (false);
 	}
 
@@ -782,4 +866,5 @@ void pyxis_args_free(void)
 	free(pyxis_args.container_name_flags);
 	free(pyxis_args.container_save);
 	array_free(&pyxis_args.env_vars, &pyxis_args.env_vars_len);
+	array_free(&pyxis_args.run_args, &pyxis_args.run_args_len);
 }

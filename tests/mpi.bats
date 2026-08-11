@@ -11,7 +11,11 @@ function teardown() {
 }
 
 @test "PMIx mount" {
-    run_srun --mpi=pmix --ntasks=4 --container-image=ubuntu:18.04 sh -c '[ -n "${PMIX_SERVER_TMPDIR}" ] && findmnt -T "${PMIX_SERVER_TMPDIR:-error}"'
+    local mount_args=()
+    if [ "$PYXIS_BACKEND" = "podman" ]; then
+        mount_args+=(--container-mounts=/var/spool/slurm:/var/spool/slurm)
+    fi
+    run_srun "${mount_args[@]}" --mpi=pmix --ntasks=4 --container-image=ubuntu:18.04 sh -c '[ -n "${PMIX_SERVER_TMPDIR}" ] && findmnt -T "${PMIX_SERVER_TMPDIR:-error}"'
 }
 
 @test "PMIx environment variables" {

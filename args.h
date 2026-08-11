@@ -1,5 +1,7 @@
 /*
  * Copyright (c) 2020-2022, NVIDIA CORPORATION. All rights reserved.
+ * SPDX-FileCopyrightText: Copyright Hewlett Packard Enterprise Development LP
+ * SPDX-License-Identifier: Apache-2.0
  */
 
 #ifndef ARGS_H_
@@ -39,6 +41,7 @@ struct plugin_args {
 	size_t env_vars_len;
 	char **run_args;
 	size_t run_args_len;
+	int no_hw;
 };
 
 struct plugin_args *pyxis_args_register(spank_t sp);

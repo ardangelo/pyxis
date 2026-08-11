@@ -24,6 +24,7 @@ Pyxis uses a pluggable backend architecture. The default backend is [enroot](htt
 |---------|-------------|-------|
 | **enroot** (default) | Docker URIs (`[USER@][REGISTRY#]IMAGE[:TAG]`) or squashfs files | Fast image caching with layer sharing across users |
 | **apptainer** | SIF files (pre-built with `apptainer build`) | Widely available on HPC systems; host /dev propagation means no device passthrough flags needed |
+| **podman** | Docker URIs (`docker://IMAGE[:TAG]`) or local images | Rootless OCI containers; automatic HPC device passthrough (GPU, CXI, XPMEM) |
 
 ## Installation
 
@@ -65,10 +66,38 @@ required /usr/local/lib/slurm/spank_pyxis.so
 
 # Apptainer
 required /usr/local/lib/slurm/spank_pyxis.so backend=apptainer
+
+# Rootless Podman
+required /usr/local/lib/slurm/spank_pyxis.so backend=podman
 ```
+
+Additional options for Podman/Apptainer backends:
+* `--container-no-hw` — suppress automatic hardware device passthrough
+* `--container-run-args=ARG` — pass extra arguments to the container runtime
 
 The `backend=` option can be combined with other plugstack options such as `runtime_path=`, `container_scope=`, and `execute_entrypoint=`.
 
+#### Podman: NFS Home Directories
+
+When user home directories are on a network filesystem (NFS, Lustre), rootless Podman's
+default storage path (`$HOME/.local/share/containers/storage`) will fail with
+`chown: operation not permitted` during container creation.
+
+To avoid this, set `rootless_storage_path` in
+`/etc/containers/storage.conf` on all compute nodes to a node-local location, such as
+
+```toml
+[storage]
+rootless_storage_path = "/var/tmp/podman-$UID"
+```
+
+Optionally, suppress cgroupv2/systemd warnings on nodes without user sessions:
+
+```toml
+[engine]
+cgroup_manager = "cgroupfs"
+events_logger = "file"
+```
 > **Note:** The backend architecture supports adding additional container runtimes without modifying the core plugin.
 
 ## Usage

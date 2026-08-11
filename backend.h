@@ -38,4 +38,13 @@ int slurm_spank_apptainer_task_init(spank_t sp, int ac, char **av);
 int slurm_spank_apptainer_task_exit(spank_t sp, int ac, char **av);
 int apptainer_container_cleanup(uid_t uid, gid_t gid, uint32_t jobid);
 
+/* Podman backend (slurmstepd_podman.c, pyxis_slurmd.c) */
+int pyxis_slurmstepd_podman_init(spank_t sp, int ac, char **av);
+int pyxis_slurmstepd_podman_post_opt(spank_t sp, int ac, char **av);
+int pyxis_slurmstepd_podman_exit(spank_t sp, int ac, char **av);
+int slurm_spank_podman_user_init(spank_t sp, int ac, char **av);
+int slurm_spank_podman_task_init(spank_t sp, int ac, char **av);
+int slurm_spank_podman_task_exit(spank_t sp, int ac, char **av);
+int podman_container_cleanup(uid_t uid, gid_t gid, uint32_t jobid);
+
 #endif /* BACKEND_H_ */

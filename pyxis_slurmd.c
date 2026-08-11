@@ -4,9 +4,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <sys/stat.h>
+
 #include <errno.h>
 #include <fcntl.h>
-#include <ftw.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -20,6 +21,7 @@
 #include "config.h"
 #include "backend.h"
 #include "enroot.h"
+#include "podman.h"
 
 int pyxis_slurmd_init(spank_t sp, int ac, char **av)
 {
@@ -155,6 +157,53 @@ int enroot_container_cleanup(uid_t uid, gid_t gid, uint32_t jobid)
 	return (rv);
 }
 
+
+int podman_container_cleanup(uid_t uid, gid_t gid, uint32_t jobid)
+{
+	int ret;
+	FILE *fp = NULL;
+	char *line = NULL;
+	char prefix[64];
+	int rv = -1;
+
+	snprintf(prefix, sizeof(prefix), "pyxis_%u_", jobid);
+
+	char *filter_arg = NULL;
+	ret = xasprintf(&filter_arg, "name=%s", prefix);
+	if (ret < 0)
+		goto fail;
+
+	fp = podman_exec_output(uid, gid, 0, NULL, NULL,
+				(char *const[]){ "podman", "ps", "-a", "--filter",
+						 filter_arg, "--format", "{{.Names}}", NULL });
+	free(filter_arg);
+	if (fp == NULL) {
+		slurm_error("pyxis: epilog: couldn't get list of podman containers");
+		goto fail;
+	}
+
+	while ((line = get_line_from_file(fp)) != NULL) {
+		if (strncmp(line, prefix, strlen(prefix)) == 0) {
+			slurm_verbose("pyxis: epilog: stopping and removing container %s", line);
+			podman_exec_wait(uid, gid, 0, NULL, -1, NULL,
+					 (char *const[]){ "podman", "stop", "-t", "5", line, NULL });
+			ret = podman_exec_wait(uid, gid, 0, NULL, -1, NULL,
+					       (char *const[]){ "podman", "rm", "-f", line, NULL });
+			if (ret < 0)
+				slurm_error("pyxis: epilog: failed to remove container %s", line);
+		}
+
+		free(line);
+		line = NULL;
+	}
+
+	rv = 0;
+
+fail:
+	free(line);
+	if (fp) fclose(fp);
+	return (rv);
+}
 /*
  * Fix the environment of the SPANK epilog process
  */
@@ -223,8 +272,8 @@ int slurm_spank_job_epilog(spank_t sp, int ac, char **av)
 		ret = apptainer_container_cleanup(uid, gid, jobid);
 		break;
 	case BACKEND_PODMAN:
-		slurm_error("pyxis: epilog: podman backend not yet supported");
-		return (-1);
+		ret = podman_container_cleanup(uid, gid, jobid);
+		break;
 	}
 	if (ret < 0) {
 		slurm_error("pyxis: epilog: couldn't cleanup pyxis containers for job %u", jobid);

@@ -108,24 +108,28 @@ teardown() {
 
 @test "security: supplementary GIDs correctly propagated" {
     # Verify supplementary group file access works inside the container.
-    # Enroot may display supplementary groups as the overflow GID inside its
-    # user namespace, while kernel permission checks still use the host GIDs.
+    # For podman with run.oci.keep_original_groups=1: id -G shows 65534
+    # (cosmetic userns limitation) but actual file access works.
+    # For apptainer: groups are fully visible (host userns).
     _sec_tmpdir=$(mktemp -d)
     local testfile="${_sec_tmpdir}/group-test"
     echo "group-access-ok" > "$testfile"
 
-    # Find a supplementary group distinct from the primary GID.
+    # Find a supplementary group (not the primary GID)
     local primary_gid=$(id -g)
     local sup_gid=""
-    for gid in $(srun -N1 --oversubscribe --nodelist=$(hostname -s) id -G); do
-        [ "$gid" != "$primary_gid" ] && { sup_gid=$gid; break; }
+    for g in $(srun -N1 --oversubscribe --nodelist=$(hostname -s) id -G); do
+        [ "$g" != "$primary_gid" ] && { sup_gid=$g; break; }
     done
     [ -n "$sup_gid" ] || skip "user has no supplementary groups"
 
-    # Force the kernel to use group permissions rather than owner permissions.
-    sudo chown root:"$sup_gid" "$testfile"
+    # File must be owned by a DIFFERENT user (not the job user) so the kernel
+    # falls through to the group permission check.  If the job user is the
+    # owner, the kernel uses owner bits (0) and denies without checking group.
+    sudo chown root:$sup_gid "$testfile"
     sudo chmod 040 "$testfile"
 
+    # Container must be able to read it via group membership
     run_srun --container-image="$(test_image)" \
         --container-mounts="${testfile}:/mnt/group-test:ro" \
         cat /mnt/group-test
@@ -143,6 +147,17 @@ teardown() {
     run_srun_unchecked --container-image="$(test_image)" \
         --container-mounts=../../etc/shadow:/mnt/shadow true
     [ "$status" -ne 0 ]
+}
+
+@test "security: no slurmstepd file descriptors leak into container" {
+    # The container process should only have fds 0 (stdin), 1 (stdout),
+    # 2 (stderr).  Any fd > 2 would indicate a leak from slurmstepd
+    # (namespace fds, shared memory, log memfds).
+    # Note: 'ls /proc/self/fd' itself opens fd 3 for the directory.
+    run_srun --container-image="$(test_image)" \
+        sh -c 'count=$(ls /proc/self/fd | wc -l); echo "open_fds=$count"; test $count -le 4'
+    [ "$status" -eq 0 ]
+    [[ "$output" =~ "open_fds=" ]]
 }
 
 # ── F5/F6: Apptainer JSON parsing ───────────────────────────────────
