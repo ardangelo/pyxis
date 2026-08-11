@@ -28,6 +28,7 @@ struct plugin_config {
 	bool sbatch_support;
 	bool use_enroot_load;
 	char importer_path[PATH_MAX];
+	char task_env_script[PATH_MAX];
 	bool use_squashfuse;
 	enum pyxis_backend backend;
 	char backend_args_script[PATH_MAX];

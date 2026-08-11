@@ -40,6 +40,7 @@ int pyxis_config_parse(struct plugin_config *config, int ac, char **av)
 	config->sbatch_support = true;
 	config->use_enroot_load = false;
 	config->importer_path[0] = '\0';
+	config->task_env_script[0] = '\0';
 	config->use_squashfuse = false;
 	config->backend = BACKEND_ENROOT;
 	config->backend_args_script[0] = '\0';
@@ -118,6 +119,13 @@ int pyxis_config_parse(struct plugin_config *config, int ac, char **av)
 			ret = snprintf(config->backend_args_script, sizeof(config->backend_args_script), "%s", optarg);
 			if (ret < 0 || (size_t)ret >= sizeof(config->backend_args_script)) {
 				slurm_error("pyxis: backend_args_script: path too long: %s", optarg);
+				return (-1);
+			}
+		} else if (strncmp("task_env_script=", av[i], 16) == 0) {
+			optarg = av[i] + 16;
+			ret = snprintf(config->task_env_script, sizeof(config->task_env_script), "%s", optarg);
+			if (ret < 0 || (size_t)ret >= sizeof(config->task_env_script)) {
+				slurm_error("pyxis: task_env_script: path too long: %s", optarg);
 				return (-1);
 			}
 		} else {

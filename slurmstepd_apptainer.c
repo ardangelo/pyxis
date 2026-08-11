@@ -850,6 +850,10 @@ int slurm_spank_apptainer_task_init(spank_t sp, int ac, char **av)
 
 	spank_ensure_path_has_bin(sp);
 
+	/* Apptainer resolves the script after entering the container mount namespace. */
+	if (context.config.task_env_script[0] != '\0')
+		run_task_env_script(sp, context.config.task_env_script);
+
 	if (pytorch_setup_needed(sp)) {
 		ret = pytorch_setup(sp);
 		if (ret < 0)

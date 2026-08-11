@@ -498,6 +498,196 @@ int spank_ensure_path_has_bin(spank_t sp)
 	return (rc == ESPANK_SUCCESS ? 0 : -1);
 }
 
+#define TASK_ENV_MAX_LINES 64
+#define TASK_ENV_MAX_LINE_LEN 4096
+
+struct task_env_entry {
+	char *storage;
+	char *key;
+	char *value;
+};
+
+static void free_task_env(struct task_env_entry *entries, size_t entries_len)
+{
+	for (size_t i = 0; i < entries_len; i++)
+		free(entries[i].storage);
+}
+
+int run_task_env_script(spank_t sp, const char *script_path)
+{
+	static const char *pass_vars[] = {
+		"SLURM_LOCALID", "SLURM_PROCID", "PMI_RANK", "PMI_SIZE",
+		"SLURM_NODEID", "SLURM_STEP_NUM_TASKS", NULL
+	};
+	struct task_env_entry entries[TASK_ENV_MAX_LINES] = { 0 };
+	char pass_bufs[6][256];
+	const char *pass_vals[6] = { NULL };
+	struct stat st;
+	int pipefd[2] = { -1, -1 };
+	pid_t pid;
+	FILE *fp = NULL;
+	char line[TASK_ENV_MAX_LINE_LEN + 2];
+	size_t entries_len = 0;
+	int status;
+	bool rejected = false;
+
+	if (script_path == NULL || script_path[0] == '\0')
+		return (0);
+
+	if (lstat(script_path, &st) != 0) {
+		if (errno != ENOENT)
+			slurm_error("pyxis: task env script: stat %s: %s", script_path, strerror(errno));
+		return (errno == ENOENT ? 0 : -1);
+	}
+
+	if (!S_ISREG(st.st_mode)) {
+		slurm_error("pyxis: task env script %s is not a regular file", script_path);
+		return (-1);
+	}
+
+	if (st.st_uid != 0) {
+		slurm_error("pyxis: task env script %s not owned by root (uid=%d)", script_path, st.st_uid);
+		return (-1);
+	}
+
+	if (st.st_mode & (S_IWGRP | S_IWOTH)) {
+		slurm_error("pyxis: task env script %s is group/world writable", script_path);
+		return (-1);
+	}
+
+	for (size_t i = 0; pass_vars[i] != NULL; i++) {
+		spank_err_t rc = spank_getenv(sp, pass_vars[i], pass_bufs[i], sizeof(pass_bufs[i]));
+		if (rc == ESPANK_SUCCESS)
+			pass_vals[i] = pass_bufs[i];
+	}
+
+	if (pipe(pipefd) < 0) {
+		slurm_error("pyxis: task env script: pipe() failed: %s", strerror(errno));
+		return (-1);
+	}
+
+	pid = fork();
+	if (pid < 0) {
+		slurm_error("pyxis: task env script: fork() failed: %s", strerror(errno));
+		xclose(pipefd[0]);
+		xclose(pipefd[1]);
+		return (-1);
+	}
+
+	if (pid == 0) {
+		xclose(pipefd[0]);
+		if (dup2(pipefd[1], STDOUT_FILENO) < 0)
+			_exit(126);
+		xclose(pipefd[1]);
+
+		for (size_t i = 0; pass_vars[i] != NULL; i++) {
+			if (pass_vals[i] != NULL)
+				setenv(pass_vars[i], pass_vals[i], 1);
+		}
+
+		close_extra_fds();
+		alarm(10);
+		execl(script_path, script_path, (char *)NULL);
+		_exit(127);
+	}
+
+	xclose(pipefd[1]);
+	pipefd[1] = -1;
+
+	fp = fdopen(pipefd[0], "r");
+	if (fp == NULL) {
+		slurm_error("pyxis: task env script: fdopen() failed: %s", strerror(errno));
+		xclose(pipefd[0]);
+		pipefd[0] = -1;
+		rejected = true;
+		goto wait_child;
+	}
+	pipefd[0] = -1;
+
+	while (fgets(line, sizeof(line), fp) != NULL) {
+		size_t len = strlen(line);
+		bool has_newline = len > 0 && line[len - 1] == '\n';
+		char *storage;
+		char *eq;
+
+		if (has_newline)
+			line[--len] = '\0';
+
+		if (len > TASK_ENV_MAX_LINE_LEN) {
+			if (!rejected)
+				slurm_error("pyxis: task env script line exceeds %d bytes", TASK_ENV_MAX_LINE_LEN);
+			rejected = true;
+			if (!has_newline) {
+				int ch;
+				while ((ch = fgetc(fp)) != '\n' && ch != EOF)
+					;
+			}
+			continue;
+		}
+
+		if (line[0] == '\0' || line[0] == '#' || rejected)
+			continue;
+
+		eq = strchr(line, '=');
+		if (eq == NULL || eq == line)
+			continue;
+
+		if (entries_len >= TASK_ENV_MAX_LINES) {
+			slurm_error("pyxis: task env script produced too many lines (max %d)", TASK_ENV_MAX_LINES);
+			rejected = true;
+			continue;
+		}
+
+		storage = strdup(line);
+		if (storage == NULL) {
+			rejected = true;
+			continue;
+		}
+
+		eq = strchr(storage, '=');
+		*eq = '\0';
+		entries[entries_len].storage = storage;
+		entries[entries_len].key = storage;
+		entries[entries_len].value = eq + 1;
+		entries_len++;
+	}
+
+	if (ferror(fp)) {
+		slurm_error("pyxis: couldn't read task env script output: %s", strerror(errno));
+		rejected = true;
+	}
+
+wait_child:
+	if (fp != NULL)
+		fclose(fp);
+	else if (pipefd[0] >= 0)
+		xclose(pipefd[0]);
+
+	status = child_wait_for_pid(pid);
+	if (status < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+		slurm_info("pyxis: task env script %s did not complete successfully (non-fatal)", script_path);
+		rejected = true;
+	}
+
+	if (rejected) {
+		free_task_env(entries, entries_len);
+		return (0);
+	}
+
+	for (size_t i = 0; i < entries_len; i++) {
+		spank_err_t rc = spank_setenv(sp, entries[i].key, entries[i].value, 1);
+		if (rc != ESPANK_SUCCESS) {
+			slurm_error("pyxis: task env script: failed to set %s: %s", entries[i].key, spank_strerror(rc));
+			free_task_env(entries, entries_len);
+			return (-1);
+		}
+		slurm_verbose("pyxis: task env: %s=%s", entries[i].key, entries[i].value);
+	}
+
+	free_task_env(entries, entries_len);
+	return (0);
+}
+
 #define BACKEND_ARGS_MAX_LINES 64
 #define BACKEND_ARG_MAX_LEN 4096
 

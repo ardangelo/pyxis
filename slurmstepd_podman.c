@@ -1042,6 +1042,10 @@ int slurm_spank_podman_task_init(spank_t sp, int ac, char **av)
 
 	spank_ensure_path_has_bin(sp);
 
+	/* Podman resolves the script before entering the container namespaces. */
+	if (context.config.task_env_script[0] != '\0')
+		run_task_env_script(sp, context.config.task_env_script);
+
 	if (pytorch_setup_needed(sp)) {
 		ret = pytorch_setup(sp);
 		if (ret < 0)
