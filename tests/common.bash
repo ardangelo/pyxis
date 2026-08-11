@@ -113,3 +113,20 @@ function ensure_test_podman_image() {
     podman image exists docker.io/library/alpine:latest 2>/dev/null || \
         podman pull docker.io/library/alpine:latest
 }
+
+# Return the test container image appropriate for the active backend.
+function test_image_for_backend() {
+    case "$PYXIS_BACKEND" in
+        apptainer)
+            ensure_test_sif >/dev/null 2>&1
+            echo "$TEST_SIF"
+            ;;
+        podman)
+            ensure_test_podman_image >/dev/null
+            echo "docker.io/library/alpine:latest"
+            ;;
+        enroot|*)
+            echo "$TEST_DOCKER_IMAGE"
+            ;;
+    esac
+}

@@ -883,6 +883,12 @@ int slurm_spank_apptainer_task_init(spank_t sp, int ac, char **av)
 	 * and cannot be installed without CAP_SYS_ADMIN.
 	 */
 
+	ret = container_run_task_prolog(sp, context.args->container_task_prolog);
+	if (ret < 0) {
+		slurm_error("pyxis: container task prolog failed");
+		goto fail;
+	}
+
 	ret = apptainer_stop_once(context.shm);
 	if (ret < 0)
 		goto fail;

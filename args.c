@@ -33,6 +33,7 @@ static struct plugin_args pyxis_args = {
 	.run_args = NULL,
 	.run_args_len = 0,
 	.no_hw = -1,
+	.container_task_prolog = NULL,
 };
 
 static int spank_option_image(int val, const char *optarg, int remote);
@@ -49,6 +50,7 @@ static int spank_option_container_unshare(int val, const char *optarg, int remot
 static int spank_option_container_env(int val, const char *optarg, int remote);
 static int spank_option_container_run_args(int val, const char *optarg, int remote);
 static int spank_option_container_no_hw(int val, const char *optarg, int remote);
+static int spank_option_container_task_prolog(int val, const char *optarg, int remote);
 
 struct spank_option spank_opts[] =
 {
@@ -177,6 +179,13 @@ struct spank_option spank_opts[] =
 		NULL,
 		"[pyxis] disable automatic hardware device passthrough (GPU, network, etc.)",
 		0, 1, spank_option_container_no_hw
+	},
+	{
+		"container-task-prolog",
+		"PATH",
+		"[pyxis] run a prolog script inside the container before the task. "
+			"Stdout accepts 'export KEY=VALUE', 'unset KEY', and 'print ...' lines.",
+		1, 0, spank_option_container_task_prolog
 	},
 	SPANK_OPTIONS_TABLE_END
 };
@@ -313,6 +322,10 @@ void pyxis_args_check_environment_variables(spank_t sp)
 		if (ret >= 0)
 			spank_option_container_no_hw(ret, NULL, 0);
 	}
+
+	env_val = get_env_var(sp, "PYXIS_CONTAINER_TASK_PROLOG", buf, sizeof(buf));
+	if (env_val != NULL && pyxis_args.container_task_prolog == NULL)
+		spank_option_container_task_prolog(0, env_val, 0);
 }
 
 static int spank_option_image(int val, const char *optarg, int remote)
@@ -811,6 +824,29 @@ static int spank_option_container_no_hw(int val, const char *optarg, int remote)
 	return (0);
 }
 
+static int spank_option_container_task_prolog(int val, const char *optarg, int remote)
+{
+	if (optarg == NULL || *optarg == '\0') {
+		slurm_error("pyxis: --container-task-prolog: argument required");
+		return (-1);
+	}
+
+	if (pyxis_args.container_task_prolog != NULL) {
+		if (strcmp(pyxis_args.container_task_prolog, optarg) == 0)
+			return (0);
+
+		slurm_error("pyxis: --container-task-prolog specified multiple times");
+		return (-1);
+	}
+
+	pyxis_args.container_task_prolog = strdup(optarg);
+	if (pyxis_args.container_task_prolog == NULL) {
+		slurm_error("pyxis: could not allocate memory");
+		return (-1);
+	}
+	return (0);
+}
+
 struct plugin_args *pyxis_args_register(spank_t sp)
 {
 	spank_err_t rc;
@@ -851,6 +887,8 @@ bool pyxis_args_enabled(void)
 			slurm_error("pyxis: ignoring --container-no-hw because neither --container-image nor --container-name is set");
 		if (pyxis_args.run_args_len > 0)
 			slurm_error("pyxis: ignoring --container-run-args because neither --container-image nor --container-name is set");
+		if (pyxis_args.container_task_prolog != NULL)
+			slurm_error("pyxis: ignoring --container-task-prolog because neither --container-image nor --container-name is set");
 		return (false);
 	}
 
@@ -867,4 +905,5 @@ void pyxis_args_free(void)
 	free(pyxis_args.container_save);
 	array_free(&pyxis_args.env_vars, &pyxis_args.env_vars_len);
 	array_free(&pyxis_args.run_args, &pyxis_args.run_args_len);
+	free(pyxis_args.container_task_prolog);
 }

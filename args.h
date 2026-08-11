@@ -42,6 +42,7 @@ struct plugin_args {
 	char **run_args;
 	size_t run_args_len;
 	int no_hw;
+	char *container_task_prolog;
 };
 
 struct plugin_args *pyxis_args_register(spank_t sp);

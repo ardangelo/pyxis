@@ -688,6 +688,159 @@ wait_child:
 	return (0);
 }
 
+#define PROLOG_MAX_LINES 256
+#define PROLOG_TIMEOUT_SEC 30
+
+int container_run_task_prolog(spank_t sp, const char *script_path)
+{
+	struct stat st;
+	int pipefd[2] = { -1, -1 };
+	pid_t pid;
+	FILE *fp = NULL;
+	char *line = NULL;
+	size_t line_len = 0;
+	ssize_t nread;
+	int status;
+	int count = 0;
+	int rv = -1;
+
+	if (script_path == NULL || script_path[0] == '\0')
+		return (0);
+
+	if (script_path[0] != '/') {
+		slurm_error("pyxis: --container-task-prolog path must be absolute: %s", script_path);
+		return (-1);
+	}
+
+	if (stat(script_path, &st) != 0) {
+		slurm_error("pyxis: --container-task-prolog: cannot stat %s: %s", script_path, strerror(errno));
+		return (-1);
+	}
+
+	if (!S_ISREG(st.st_mode)) {
+		slurm_error("pyxis: --container-task-prolog: %s is not a regular file", script_path);
+		return (-1);
+	}
+
+	if (!(st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH))) {
+		slurm_error("pyxis: --container-task-prolog: %s is not executable", script_path);
+		return (-1);
+	}
+
+	if (pipe(pipefd) < 0) {
+		slurm_error("pyxis: --container-task-prolog: pipe() failed: %s", strerror(errno));
+		return (-1);
+	}
+
+	pid = fork();
+	if (pid < 0) {
+		xclose(pipefd[0]);
+		xclose(pipefd[1]);
+		slurm_error("pyxis: --container-task-prolog: fork() failed: %s", strerror(errno));
+		return (-1);
+	}
+
+	if (pid == 0) {
+		xclose(pipefd[0]);
+		if (dup2(pipefd[1], STDOUT_FILENO) < 0)
+			_exit(126);
+		xclose(pipefd[1]);
+		alarm(PROLOG_TIMEOUT_SEC);
+		execl(script_path, script_path, (char *)NULL);
+		_exit(127);
+	}
+
+	xclose(pipefd[1]);
+	pipefd[1] = -1;
+	fp = fdopen(pipefd[0], "r");
+	if (fp == NULL) {
+		xclose(pipefd[0]);
+		pipefd[0] = -1;
+		goto wait_child;
+	}
+	pipefd[0] = -1;
+
+	while ((nread = getline(&line, &line_len, fp)) != -1) {
+		if (nread > 0 && line[nread - 1] == '\n')
+			line[nread - 1] = '\0';
+
+		if (line[0] == '\0' || line[0] == '#')
+			continue;
+
+		if (strncmp(line, "export ", 7) == 0) {
+			char *payload = line + 7;
+			char *eq = strchr(payload, '=');
+			if (eq == NULL || eq == payload)
+				continue;
+
+			if (count >= PROLOG_MAX_LINES) {
+				slurm_error("pyxis: container-task-prolog: too many output lines (max %d)", PROLOG_MAX_LINES);
+				goto wait_child;
+			}
+
+			*eq = '\0';
+			const char *key = payload;
+			const char *val = eq + 1;
+			spank_err_t rc = spank_setenv(sp, key, val, 1);
+			if (rc != ESPANK_SUCCESS) {
+				slurm_error("pyxis: container-task-prolog: failed to set %s: %s", key, spank_strerror(rc));
+				goto wait_child;
+			}
+			slurm_verbose("pyxis: container-task-prolog: export %s=%s", key, val);
+		} else if (strncmp(line, "unset ", 6) == 0) {
+			const char *key = line + 6;
+			if (*key == '\0')
+				continue;
+
+			if (count >= PROLOG_MAX_LINES) {
+				slurm_error("pyxis: container-task-prolog: too many output lines (max %d)", PROLOG_MAX_LINES);
+				goto wait_child;
+			}
+
+			spank_err_t rc = spank_unsetenv(sp, key);
+			if (rc != ESPANK_SUCCESS) {
+				slurm_error("pyxis: container-task-prolog: failed to unset %s: %s", key, spank_strerror(rc));
+				goto wait_child;
+			}
+			slurm_verbose("pyxis: container-task-prolog: unset %s", key);
+		} else if (strncmp(line, "print ", 6) == 0) {
+			if (count >= PROLOG_MAX_LINES) {
+				slurm_error("pyxis: container-task-prolog: too many output lines (max %d)", PROLOG_MAX_LINES);
+				goto wait_child;
+			}
+
+			fprintf(stdout, "%s\n", line + 6);
+			fflush(stdout);
+		} else {
+			continue;
+		}
+
+		count++;
+	}
+
+	rv = 0;
+
+wait_child:
+	free(line);
+	if (fp != NULL)
+		fclose(fp);
+	else if (pipefd[0] >= 0)
+		xclose(pipefd[0]);
+
+	status = child_wait_for_pid(pid);
+	if (status < 0) {
+		slurm_error("pyxis: container-task-prolog %s could not be waited for: %s", script_path, strerror(errno));
+		return (-1);
+	}
+	if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+		slurm_error("pyxis: container-task-prolog %s failed (exit status %d)",
+			    script_path, WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+		rv = -1;
+	}
+
+	return (rv);
+}
+
 #define BACKEND_ARGS_MAX_LINES 64
 #define BACKEND_ARG_MAX_LEN 4096
 

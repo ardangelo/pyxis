@@ -137,6 +137,8 @@ int pyxis_slurmstepd_podman_post_opt(spank_t sp, int ac, char **av)
 {
 	int ret;
 
+	pyxis_args_check_environment_variables(sp);
+
 	if (!pyxis_args_enabled())
 		return (0);
 
@@ -1094,6 +1096,12 @@ int slurm_spank_podman_task_init(spank_t sp, int ac, char **av)
 			slurm_error("pyxis: couldn't chdir to /: %s", strerror(errno));
 			goto fail;
 		}
+	}
+
+	ret = container_run_task_prolog(sp, context.args->container_task_prolog);
+	if (ret < 0) {
+		slurm_error("pyxis: container task prolog failed");
+		goto fail;
 	}
 
 	if (!context.job.privileged) {

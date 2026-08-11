@@ -72,6 +72,8 @@ int spank_ensure_path_has_bin(spank_t sp);
 
 int run_task_env_script(spank_t sp, const char *script_path);
 
+int container_run_task_prolog(spank_t sp, const char *script_path);
+
 int run_backend_args_script(const char *script_path, char ***out_args, size_t *out_len);
 
 const char *default_backend_args_script(enum pyxis_backend backend);

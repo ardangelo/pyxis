@@ -1312,6 +1312,12 @@ int slurm_spank_enroot_task_init(spank_t sp, int ac, char **av)
 		}
 	}
 
+	ret = container_run_task_prolog(sp, context.args->container_task_prolog);
+	if (ret < 0) {
+		slurm_error("pyxis: container task prolog failed");
+		goto fail;
+	}
+
 	if (!context.job.privileged) {
 		ret = seccomp_set_filter();
 		if (ret < 0) {
